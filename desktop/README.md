@@ -1,0 +1,4 @@
+# Local live viewer — experimental
+Python 3.10+ and a graphical session. From repository root install: python -m pip install -r desktop/requirements.txt
+Run: python -m desktop.viewer
+On Ubuntu install python3-tk using apt if absent; use an X11 session. Native Wayland capture is not implemented. Windows capture uses MSS. The viewer continuously captures an explicitly selected display after pressing Start. Do not select sensitive displays. Stop closes capture. No network, remote control, model, persistence or agent integration yet. OpenCV reports frame differences, not semantic GUI recognition. Capturing the viewer itself creates a feedback effect; place it on another display or minimize it. This is a local visual diagnostic, not final product. No OS-specific execution has been verified.
