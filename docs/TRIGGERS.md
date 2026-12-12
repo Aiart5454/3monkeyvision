@@ -1,0 +1,6 @@
+# Event engine
+
+Maintain previous and current scene graph. Emit semantic events only when evidence passes threshold and debounce. Separate detection from policy and agent notification.
+Subscriptions specify event type, application/window scope, optional predicate on known fields, expiry, cooldown and max notifications. No arbitrary code evaluation. Local bounded rule engine supports wait_until, scroll_until, stop_on_dialog, wait_for_stable_state. Each has timeout, action cap, cancellation and authorization checks.
+Loading and errors may be ambiguous: emit suspected events with confidence instead of pretending certainty. Use hysteresis, deduplication and coalescing; priority for stop/revocation and command results. On queue overflow emit resync_required. State events can be dropped/coalesced, safety events must fail safe.
+Bridge receives events independently of model calls; only matching actionable events schedule agent tasks via supported Hermes interface. Rate-limit wakeups and prevent self-trigger loops with correlation IDs. Treat screen text as untrusted; never execute instructions embedded in it. Persist minimal redacted event metadata with user-configurable retention; do not persist frames by default.
