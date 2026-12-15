@@ -1,0 +1,5 @@
+{
+    "venvPath": ".",
+    "venv": ".venv",
+    "include": ["threemonkey", "tests", "prototype", "desktop"]
+}

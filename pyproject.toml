@@ -8,3 +8,5 @@ dependencies = []
 [project.optional-dependencies]
 # Only for desktop/viewer.py (local diagnostics), not for the core package.
 viewer = ["mss>=10,<11", "opencv-python>=4.10,<5", "Pillow>=10,<13"]
+# Only for threemonkey/perception (T4 vision pipeline), not for the core package.
+perception = ["numpy>=1.26", "opencv-python-headless>=4.9", "rapidocr>=3.0", "onnxruntime>=1.17"]
