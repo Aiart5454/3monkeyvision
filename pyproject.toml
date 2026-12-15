@@ -1,0 +1,10 @@
+[project]
+name = "threemonkey-vision"
+version = "0.1.0"
+description = "Local AI desktop perception: typed protocol contracts, state reducer, mock desktop (T1 skeleton)"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+# Only for desktop/viewer.py (local diagnostics), not for the core package.
+viewer = ["mss>=10,<11", "opencv-python>=4.10,<5", "Pillow>=10,<13"]
