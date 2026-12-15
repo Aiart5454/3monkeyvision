@@ -48,6 +48,19 @@ PP-OCRv6_det_small + ch cls + eslav_PP-OCRv5_rec_mobile (7.55 MB, ModelScope).
 - Cyrillic integration gate (T4_OCR_INTEGRATION=1): OK — synthetic
   "Подключение" recognized, score 1.0
 
+### Reference hardware — gate CLOSED 2026-12-15
+HP EliteBook G7: AMD Ryzen 3 PRO 4450U, 11 GB RAM, Windows 11 Pro (build 26300),
+Python 3.12.10, identical dep versions (numpy 2.5.5, cv2 5.1.0, onnxruntime
+1.32.0, rapidocr 3.10.1). Deployed offline-capable via SSH (repo tarball + PyPI).
+- Change detection: 720p 113.0 FPS (8.85 ms), 1080p 75.3 FPS (13.28 ms);
+  two runs, spread ≤15% (EVO-X2 is 3.0–3.5x faster)
+- OCR phone frame 1060x2376, 25 blocks: 3.05 s (EVO-X2 ~1.4 s)
+- Tests on Windows: 65 OK (skip=1); integration gate OK (Cyrillic roundtrip;
+  font lookup made cross-platform in this commit)
+- vs VISION goals (capture 15–30 fps, change analysis 10 fps): change
+  detection beats the analysis goal 7.5–11x on the reference machine; 3 s
+  full-frame OCR is acceptable only event-driven → ROI-bounded + async.
+
 ### Tests
 ```
 .venv/bin/python -m unittest discover -s tests    → Ran 65 tests ... OK (skipped=1)
@@ -70,8 +83,9 @@ System python skips the 10 cv2-gated tests: zero-dep core property preserved.
   frames are for change-detection tests only.
 - One old phone screenshot (wa_screen.png) is unreadable/corrupt — used
   screen.png instead. No privacy impact: benchmark images stay local.
-- Hardware gate OPEN: reference laptop (Ryzen 3 4450U) not available; all
-  numbers are EVO-X2. Re-run benchmarks/t4_bench.py there before claims.
+- Hardware gate CLOSED 2026-12-15: reference laptop (HP EliteBook G7,
+  Ryzen 3 PRO 4450U, Win11 Pro) benched via SSH — see "Reference hardware"
+  section above. Change analysis beats the 10 fps goal 7.5–11x there.
 - Optional detectors (layout/UIE models) not started — baseline first, per T4.
 
 ## Next

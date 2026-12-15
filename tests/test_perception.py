@@ -196,14 +196,29 @@ class PipelineTests(unittest.TestCase):
     HAVE_CV and os.environ.get("T4_OCR_INTEGRATION") == "1",
     "real-OCR integration gate (T4_OCR_INTEGRATION=1, needs rapidocr+model)")
 class RapidOcrIntegrationTests(unittest.TestCase):  # pragma: no cover
+    _FONT_CANDIDATES = (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "C:/Windows/Fonts/arial.ttf",
+        "C:/Windows/Fonts/segoeui.ttf",
+    )
+
+    def _find_font(self):
+        for path in self._FONT_CANDIDATES:
+            if os.path.exists(path):
+                return path
+        return None
+
     def test_cyrillic_roundtrip(self):
         from threemonkey.perception.ocr import RapidOCRBackend
         from PIL import Image, ImageDraw, ImageFont
+        font_path = self._find_font()
+        if font_path is None:
+            self.skipTest("no system font with Cyrillic support found")
         backend = RapidOCRBackend()
         img = Image.new("RGB", (400, 80), (245, 245, 245))
         d = ImageDraw.Draw(img)
-        font = ImageFont.truetype(
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 28)
+        font = ImageFont.truetype(font_path, 28)
         d.rectangle([10, 10, 390, 70], fill=(210, 210, 210))
         d.text((25, 22), "Подключение", font=font, fill=(30, 30, 30))
         arr = np.array(img)[:, :, ::-1].copy()
