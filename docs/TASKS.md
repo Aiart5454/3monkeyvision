@@ -10,5 +10,6 @@ T4 — vision pipeline with OpenCV and lightweight OCR, benchmark; optional dete
 T5 — authenticated transport, pairing, replay protection, bounded queues and reconnect. Human viewer and control arbitration.
 T6 — MCP plugin and Hermes event bridge; text-only end-to-end test.
 T7 — packaging, language localization, docs, resource tuning and security review.
+T8 — pointer lane (Dexter-protocol WS server over the Florence-2 grounding model): instruction -> box -> move+click chunk; vendored dexter-interfaces wire protocol; offline tests. See docs/POINTER_LANE.md. Implemented; live model e2e gate open.
 
 For each task: small commits, tests, report actual status and blockers. Do not mark hardware tests passed without actual execution. If environment cannot provide GUI, use mock tests and mark manual gate open. Do not spend external paid credits.

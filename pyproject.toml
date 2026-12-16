@@ -10,3 +10,7 @@ dependencies = []
 viewer = ["mss>=10,<11", "opencv-python>=4.10,<5", "Pillow>=10,<13"]
 # Only for threemonkey/perception (T4 vision pipeline), not for the core package.
 perception = ["numpy>=1.26", "opencv-python-headless>=4.9", "rapidocr>=3.0", "onnxruntime>=1.17"]
+# Only for threemonkey/pointer (T8 pointer lane server), not for the core package.
+pointer = ["msgpack>=1.0,<2", "websockets>=13,<17", "numpy>=1.26", "Pillow>=10"]
+# Florence-2 inference for the pointer lane backend (large download; CPU-first).
+pointer-model = ["torch>=2.2", "transformers>=4.44"]
