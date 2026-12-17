@@ -16,6 +16,7 @@ import hashlib
 import queue
 import threading
 import time
+import uuid
 from typing import Any, Optional
 
 import numpy as np
@@ -27,10 +28,11 @@ from ..protocol.events import Event, EventType
 from ..protocol.state import Bounds, Display, Element, StateSnapshot
 from .commands import MotorBackend, MotorExecutor
 from .config import HostConfig
+from .grounding import GroundingOutcome, GroundingRequest, GroundingService
 from .policy import ControlPolicy, HostStatus, SceneView, TargetResolver
 from ..perception.changes import Frame
 from ..perception.pipeline import PipelineConfig, VisionPipeline
-from ..perception.tracker import Observation, TrackConfig
+from ..perception.tracker import Observation, TrackConfig, TrackEvent
 from ..perception.workers import CoalescingQueue, OcrJob, ocr_worker, shutdown_worker
 
 _EVENT_BY_TRACK_KIND = {
@@ -53,6 +55,7 @@ class HostRuntime:
         indicator=None,               # visible-indicator requirement
         stop_file=None,
         event_buffer: EventBuffer | None = None,
+        grounding: GroundingService | None = None,  # None = lightweight mode
     ) -> None:
         self.cfg = config or HostConfig()
         self.device_id = self.cfg.device_id
@@ -86,7 +89,10 @@ class HostRuntime:
                 max_scroll_steps=self.cfg.motor.max_scroll_steps,
                 event_buffer=self._buffer,
                 device_id=self.device_id,
+                scene_provider=self._scene_view_provider,
+                events_since=self._events_since_seq,
             )
+        self.grounding = grounding
 
         self._pipeline: VisionPipeline | None = None
         self._pipeline_cfg = PipelineConfig(
@@ -113,7 +119,13 @@ class HostRuntime:
         self._ocr_results: queue.Queue = queue.Queue()
         self._ocr_inflight: set[str] = set()
         self._ocr_timing: dict = {}
-        self._ocr_stats = {"count": 0, "failed": 0, "stale_dropped": 0, "last_ms": None}
+        # scene_id -> (content_hash, last_dispatch_mono): re-recognize changed
+        # text even when the element already has a label (owner audit §4).
+        self._ocr_meta: dict[str, tuple[str, float]] = {}
+        self._last_full_scan: float = 0.0
+        self._latest_img: Optional[np.ndarray] = None  # analysis-thread owned
+        self._ocr_stats = {"count": 0, "failed": 0, "stale_dropped": 0,
+                           "last_ms": None, "queue_dropped": 0, "full_scans": 0}
 
         self._capture_thread: threading.Thread | None = None
         self._analysis_thread: threading.Thread | None = None
@@ -122,6 +134,7 @@ class HostRuntime:
             "analysis": {"cycles": 0, "fps_ema": 0.0, "took_ms_ema": 0.0},
             "elements_dropped_over_cap": 0,
             "stop_latency_ms": None,
+            "input_stop_latency_ms": None,
             "errors": [],
         }
 
@@ -136,6 +149,9 @@ class HostRuntime:
         self._paused.clear()
         self._pipeline = None  # first frame performs the full inventory
         self._geometry_epoch = 1
+        self._ocr_inflight.clear()
+        self._ocr_meta.clear()
+        self._last_full_scan = time.monotonic()
         self._status = HostStatus.OBSERVING
 
         if self._ocr_backend is not None and self.cfg.ocr.asynchronous:
@@ -156,6 +172,8 @@ class HostRuntime:
 
         if self.executor is not None:
             self.executor.start()
+        if self.grounding is not None:
+            self.grounding.start()
         self._capture_thread = threading.Thread(target=self._capture_loop, name="3mv-capture", daemon=True)
         self._analysis_thread = threading.Thread(target=self._analysis_loop, name="3mv-analysis", daemon=True)
         self._capture_thread.start()
@@ -181,18 +199,29 @@ class HostRuntime:
             self._status = (HostStatus.CONTROLLED if self.policy.lease_active()
                             else HostStatus.OBSERVING)
 
-    def stop(self, reason: str = "emergency_stop") -> float:
-        """Emergency stop: cancels queued commands, releases held input,
-        kills the lease, shuts the OCR loop down. Returns latency in ms
-        (target: safety.emergency_stop_target_ms). Irreversible."""
+    def stop_input(self, reason: str = "emergency_stop") -> float:
+        """Phase 1 — stop the input NOW (owner audit 17.12.2026 §2): revoke
+        the permission, forbid new input events, release held keys/buttons.
+        No thread joins, no waiting on workers. Returns latency in ms;
+        target safety.emergency_stop_target_ms (200 ms), verified separately
+        on real hardware."""
         t0 = time.monotonic()
-        self._stopping.set()
         if self.executor is not None:
-            self.executor.stop(reason)
+            latency = self.executor.emergency_stop(reason)
         else:
             self.policy.stop(reason)
+            latency = round((time.monotonic() - t0) * 1000, 2)
+        self._stats["input_stop_latency_ms"] = latency
+        return latency
+
+    def shutdown(self, reason: str = "host_shutdown") -> None:
+        """Phase 2 — full teardown of every background process: loops,
+        capture, OCR event loop, grounding lane. Never joins the current
+        thread (stop may legally be called from a worker)."""
+        self._stopping.set()
+        cur = threading.current_thread()
         for th in (self._capture_thread, self._analysis_thread):
-            if th is not None and th.is_alive():
+            if th is not None and th is not cur and th.is_alive():
                 th.join(timeout=2.0)
         if self._loop is not None and self._ocr_task is not None and self._ocr_queue is not None:
             try:
@@ -205,16 +234,29 @@ class HostRuntime:
                 self._record_error(f"ocr shutdown: {exc}")
             finally:
                 self._loop.call_soon_threadsafe(self._loop.stop)
-                if self._loop_thread is not None:
+                if self._loop_thread is not None and self._loop_thread is not cur:
                     self._loop_thread.join(timeout=1.0)
                 self._loop.close()
                 self._loop = None
+        if self.grounding is not None:
+            try:
+                self.grounding.stop()
+            except Exception:
+                pass
         try:
             if self._capture is not None:
                 self._capture.close()
         except Exception:
             pass
         self._status = HostStatus.STOPPED
+
+    def stop(self, reason: str = "emergency_stop") -> float:
+        """Emergency stop = stop_input() (bounded input halt) followed by
+        shutdown() (full teardown). Returns total latency in ms; the
+        input-halt latency is reported separately in stats()."""
+        t0 = time.monotonic()
+        self.stop_input(reason)
+        self.shutdown(reason)
         latency = round((time.monotonic() - t0) * 1000, 2)
         self._stats["stop_latency_ms"] = latency
         return latency
@@ -231,11 +273,16 @@ class HostRuntime:
 
     # -- control -------------------------------------------------------------
 
-    def submit(self, command: Command, command_id: str = "") -> CommandResult:
-        """Submit a command to the motor executor (transport layer, P0-5)."""
+    def submit(self, command: Command, command_id: str = "",
+               cancel_token: Optional[threading.Event] = None) -> CommandResult:
+        """Submit a command to the motor executor (transport layer, P0-5).
+
+        cancel_token is an optional caller-supplied cancellation event;
+        every command also carries its own absolute deadline and token.
+        """
         if self.executor is None:
             return CommandResult(command_id, CommandStatus.FAILED, "no_motor_backend")
-        return self.executor.submit(command, command_id)
+        return self.executor.submit(command, command_id, cancel_token)
 
     def find(self, label: str) -> list[Element]:
         """Case-insensitive label search over the current scene."""
@@ -256,6 +303,92 @@ class HostRuntime:
 
     def events_since(self, sequence: int) -> dict:
         return self._buffer.since(sequence)
+
+    def _events_since_seq(self, sequence: int) -> list:
+        """Event list for the motor executor's verification (owner audit §3)."""
+        try:
+            return list(self._buffer.since(sequence).get("events", []))
+        except Exception:
+            return []
+
+    # -- grounding-v4 (Florence-2, owner audit §5) ------------------------------
+
+    def ground(self, scene_id: str, instruction: str,
+               timeout: float | None = None) -> Optional[GroundingOutcome]:
+        """Refine one element's position with grounding-v4.
+
+        Returns None in lightweight mode (no model / disabled / degraded) —
+        honest absence, never a fabricated box. The request runs on the
+        independent grounding lane; capture and control never wait on it.
+        """
+        if self.grounding is None or self.grounding.lightweight:
+            return None
+        with self._scene_lock:
+            view = self._scene_view
+        el = next((e for e in view.elements if e.id == scene_id), None)
+        if el is None:
+            return None
+        img = self._latest_img
+        if img is None:
+            return None
+        b = el.bounds
+        crop = img[max(0, b.y):b.y + b.height, max(0, b.x):b.x + b.width]
+        if crop.size == 0:
+            return None
+        try:
+            import cv2
+            ok, buf = cv2.imencode(".jpg", crop)
+            if not ok:
+                return None
+            jpeg = buf.tobytes()
+        except Exception as exc:
+            self._record_error(f"grounding encode: {exc}")
+            return None
+        request = GroundingRequest(
+            request_id=uuid.uuid4().hex, scene_id=scene_id,
+            instruction=instruction, jpeg=jpeg,
+            geometry_epoch=self._geometry_epoch, created_at=time.time(),
+        )
+        wait_s = ((timeout if timeout is not None
+                   else self.cfg.grounding.timeout_ms / 1000.0))
+        outcome = self.grounding.submit(request, timeout=wait_s)
+        if outcome.stale or outcome.result is None:
+            return outcome if outcome.error else None
+        self._apply_grounding(outcome)
+        return outcome
+
+    def _apply_grounding(self, outcome: GroundingOutcome) -> None:
+        """Apply a grounded box as a refinement of the SAME element — the
+        element keeps its id; only its bounds are refined (owner §4:
+        grounding-v4 уточняет положение конкретного объекта)."""
+        res = outcome.result
+        if res is None or self._pipeline is None:
+            return
+        if outcome.request.geometry_epoch != self._geometry_epoch:
+            return  # geometry moved: the refinement is stale
+        tracker = self._pipeline.tracker
+        tb = tracker.boxes.get(outcome.request.scene_id)
+        if tb is None:
+            return
+        try:
+            x1, y1, x2, y2 = res.box
+        except Exception:
+            return
+        b = tb.bounds
+        nx = int(round(min(max(x1, 0.0), 1.0) * b.width))
+        ny = int(round(min(max(y1, 0.0), 1.0) * b.height))
+        wx = min(max(x2, 0.0), 1.0) - min(max(x1, 0.0), 1.0)
+        wy = min(max(y2, 0.0), 1.0) - min(max(y1, 0.0), 1.0)
+        nw = max(1, min(int(round(wx * b.width)), b.width - nx))
+        nh = max(1, min(int(round(wy * b.height)), b.height - ny))
+        if (nx, ny, nw, nh) == (0, 0, b.width, b.height):
+            return  # refinement changes nothing
+        tb.bounds = Bounds(b.x + nx, b.y + ny, nw, nh)
+        tb.revision += 1
+        tracker.revision += 1
+        self._emit_track_events(
+            [TrackEvent("updated", tb.scene_id, tb.bounds)],
+            tracker.revision, boxes=tracker.boxes)
 
     # -- loops -----------------------------------------------------------------
 
@@ -333,15 +466,33 @@ class HostRuntime:
 
         img = np.ascontiguousarray(
             np.frombuffer(cf.data, np.uint8).reshape(cf.height, cf.width, 3)[:, :, ::-1])
+        self._latest_img = img  # analysis-thread owned; OCR apply re-hashes crops
         if self._pipeline is None:
             self._pipeline = VisionPipeline(self._pipeline_cfg)
             # Initial inventory (owner §4): diff the first frame against a
             # blank baseline so the whole visible content becomes ROIs even
             # without a semantic backend. Degraded by design — geometry only.
             self._pipeline.detector.process(Frame(0, 0.0, np.zeros_like(img)))
+            self._last_full_scan = time.monotonic()
 
         result = self._pipeline.process(Frame(0, cf.timestamp, img))
-        self._dispatch_ocr(result, img)
+        # Bound the INTERNAL tracker storage (owner audit §4), not just the
+        # projected SceneView: no unbounded accumulation of stale objects.
+        tracker = self._pipeline.tracker
+        pruned = tracker.enforce_cap(self.cfg.perception.max_elements)
+        if pruned:
+            self._stats["elements_dropped_over_cap"] += pruned
+            self._ocr_meta = {sid: v for sid, v in self._ocr_meta.items()
+                              if sid in tracker.boxes}
+        # Periodic full re-recognition (owner audit §4): sweep every element,
+        # re-dispatch changed content even when it already has a label, and
+        # retry unlabeled elements.
+        full_refresh = ((time.monotonic() - self._last_full_scan) * 1000
+                        >= self.cfg.perception.full_refresh_ms)
+        if full_refresh:
+            self._last_full_scan = time.monotonic()
+            self._ocr_stats["full_scans"] += 1
+        self._dispatch_ocr(result, img, full_refresh=full_refresh)
         self._apply_ocr_results()
 
         with self._scene_lock:
@@ -353,13 +504,9 @@ class HostRuntime:
         if tracker is None:
             return SceneView(revision=0, geometry_epoch=self._geometry_epoch,
                              elements=(), displays=displays)
+        # The cap is enforced on the INTERNAL tracker storage in
+        # _process_frame (enforce_cap); the view is a faithful projection.
         boxes = tracker.boxes
-        cap = self.cfg.perception.max_elements
-        if len(boxes) > cap:
-            # never accumulate unbounded: keep the most recently confirmed
-            keep = sorted(boxes.values(), key=lambda b: -b.last_confirmed)[:cap]
-            self._stats["elements_dropped_over_cap"] += len(boxes) - cap
-            boxes = {b.scene_id: b for b in keep}
         display_id = displays[0].id if len(displays) == 1 else None
         elements = tuple(
             Element(
@@ -387,45 +534,70 @@ class HostRuntime:
 
     # -- async OCR (workers.py) -------------------------------------------------
 
-    def _dispatch_ocr(self, result, img: np.ndarray) -> None:
+    def _dispatch_ocr(self, result, img: np.ndarray,
+                      *, full_refresh: bool = False) -> None:
         if self._ocr_queue is None or self._loop is None or self._pipeline is None:
             return
         tracker = self._pipeline.tracker
         els = {e.scene_id: e for e in result.elements}
-        cands = [te for te in result.track_events
-                 if te.kind in ("added", "kept", "updated")
-                 and els.get(te.scene_id) is not None
-                 and els[te.scene_id].label is None]
-        cands.sort(key=lambda te: -(te.bounds.width * te.bounds.height))
+        if full_refresh:
+            # Sweep EVERY element, oldest recognition first (owner audit §4):
+            # stationary elements with no events still get re-checked.
+            cands = [(tb.scene_id, tb.bounds, tb.label) for tb in sorted(
+                tracker.boxes.values(),
+                key=lambda tb: self._ocr_meta.get(tb.scene_id, ("", 0.0))[1])]
+        else:
+            cands = [(te.scene_id, te.bounds, els[te.scene_id].label)
+                     for te in result.track_events
+                     if te.kind in ("added", "kept", "updated")
+                     and te.scene_id in els]
+        if not full_refresh:
+            cands.sort(key=lambda c: -(c[1].width * c[1].height))
         dispatched = 0
-        for te in cands:
+        for scene_id, b, label in cands:
             if dispatched >= self.cfg.ocr.max_rois:
                 break
-            b = te.bounds
             crop = img[max(0, b.y):b.y + b.height, max(0, b.x):b.x + b.width]
             if crop.size == 0:
                 continue
             content_hash = hashlib.sha256(np.ascontiguousarray(crop).tobytes()).hexdigest()[:16]
-            inflight_key = f"{te.scene_id}:{content_hash}"
+            meta = self._ocr_meta.get(scene_id)
+            # Unchanged content is already recognized — skip, EXCEPT on a
+            # full refresh where an unlabeled element gets one retry (a
+            # failed recognition is "unknown", never permanent silence).
+            if meta is not None and meta[0] == content_hash and (
+                    label is not None or not full_refresh):
+                continue
+            inflight_key = f"{scene_id}:{content_hash}"
             if inflight_key in self._ocr_inflight:
                 continue  # already in flight with the same content
             self._ocr_inflight.add(inflight_key)
+            self._ocr_meta[scene_id] = (content_hash, time.monotonic())
             job = OcrJob(
-                job_id=f"ocr-{result.frame_id}-{te.scene_id}-{self._geometry_epoch}",
+                job_id=f"ocr-{result.frame_id}-{scene_id}-{self._geometry_epoch}",
                 frame_id=result.frame_id,
                 geometry_epoch=self._geometry_epoch,
                 scene_revision=tracker.revision,
                 content_hash=content_hash,
                 region=(b.x, b.y, b.width, b.height),
                 image=np.ascontiguousarray(crop).copy(),  # owned buffer, never shared
-                scene_id=te.scene_id,
+                scene_id=scene_id,
             )
             try:
-                self._loop.call_soon_threadsafe(self._ocr_queue.put, job)
+                self._loop.call_soon_threadsafe(self._ocr_put, job)
                 dispatched += 1
             except RuntimeError:
                 self._ocr_inflight.discard(inflight_key)
                 break  # loop shutting down
+
+    def _ocr_put(self, job: OcrJob) -> None:
+        """Enqueue on the loop thread; when the bounded queue overflows and
+        drops a job, its in-flight record is cleaned immediately (owner
+        audit §4) — no phantom bookkeeping for discarded work."""
+        dropped = self._ocr_queue.put(job)
+        if isinstance(dropped, OcrJob):
+            self._ocr_inflight.discard(f"{dropped.scene_id}:{dropped.content_hash}")
+            self._ocr_stats["queue_dropped"] += 1
 
     async def _publish_ocr(self, job: OcrJob, result) -> None:
         # runs on the loop thread; hands off to the analysis thread
@@ -461,6 +633,17 @@ class HostRuntime:
             if (tb.bounds.x, tb.bounds.y, tb.bounds.width, tb.bounds.height) != job.region:
                 self._ocr_stats["stale_dropped"] += 1  # the region itself changed
                 continue
+            # Region content freshness (owner audit §4): the pixels inside
+            # the region may have changed while the job was in flight even
+            # though its geometry did not — re-hash and compare.
+            if self._latest_img is not None:
+                x, y, w, h = job.region
+                cur = self._latest_img[max(0, y):y + h, max(0, x):x + w]
+                cur_hash = (hashlib.sha256(np.ascontiguousarray(cur).tobytes())
+                            .hexdigest()[:16]) if cur.size else ""
+                if cur_hash != job.content_hash:
+                    self._ocr_stats["stale_dropped"] += 1
+                    continue
             best = max(result, key=lambda b: b.score, default=None)
             if best is None or best.score < self.cfg.ocr.min_confidence:
                 continue
@@ -470,6 +653,14 @@ class HostRuntime:
                 contain=True, now=time.time(),
             )
             self._emit_track_events(events, tracker.revision, boxes=tracker.boxes)
+        # Bounded bookkeeping: drop records for elements that are gone.
+        alive = set(tracker.boxes)
+        if self._ocr_inflight:
+            self._ocr_inflight = {k for k in self._ocr_inflight
+                                  if k.rsplit(":", 1)[0] in alive}
+        if self._ocr_meta:
+            self._ocr_meta = {sid: v for sid, v in self._ocr_meta.items()
+                              if sid in alive}
 
     # -- events / diagnostics -----------------------------------------------------
 
@@ -491,15 +682,16 @@ class HostRuntime:
                 el_dict = by_id[te.scene_id].to_dict()
             self._buffer.push(Event.make(
                 et, revision, source=self.device_id,
-                data={
-                    "scene_id": te.scene_id,
-                    "bounds": te.bounds.to_dict(),
-                    "element": el_dict,
-                },
+                scene_id=te.scene_id,
+                bounds=te.bounds.to_dict(),
+                element=el_dict,
             ))
 
     def _emit(self, event_type: EventType, revision: int, data: dict) -> None:
-        self._buffer.push(Event.make(event_type, revision, source=self.device_id, data=data))
+        # Flat payload: Event.make() nests any non-reserved kwarg, so a
+        # `data=` kwarg would bury the payload one level deeper.
+        self._buffer.push(Event.make(event_type, revision,
+                                     source=self.device_id, **data))
 
     def _ema(self, old: float, new: float, alpha: float = 0.2) -> float:
         return round(new if old == 0.0 else old * (1 - alpha) + new * alpha, 2)
@@ -524,6 +716,9 @@ class HostRuntime:
             "ocr_enabled": self._ocr_backend is not None and self.cfg.ocr.asynchronous,
             "elements_dropped_over_cap": self._stats["elements_dropped_over_cap"],
             "stop_latency_ms": self._stats["stop_latency_ms"],
+            "input_stop_latency_ms": self._stats["input_stop_latency_ms"],
+            "grounding": (self.grounding.stats_snapshot()
+                          if self.grounding is not None else None),
             "errors": list(self._stats["errors"][-5:]),
             "motor": dict(self.executor.stats) if self.executor else None,
         }

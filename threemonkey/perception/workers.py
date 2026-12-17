@@ -44,14 +44,19 @@ class CoalescingQueue:
             raise ValueError("queue capacity must be >= 1")
         self._q: asyncio.Queue = asyncio.Queue(maxsize=capacity)
 
-    def put(self, item: Any) -> None:
+    def put(self, item: Any) -> Any:
+        """Enqueue with drop-oldest overflow. Returns the dropped item (or
+        None) so the caller can clean up per-job bookkeeping (in-flight
+        records) when a job is discarded — owner audit 17.12.2026 §4."""
+        dropped = None
         if self._q.full():
             try:
-                self._q.get_nowait()
+                dropped = self._q.get_nowait()
                 self._q.task_done()
             except asyncio.QueueEmpty:  # pragma: no cover - race guard
                 pass
         self._q.put_nowait(item)
+        return dropped
 
     async def get(self) -> Any:
         return await self._q.get()

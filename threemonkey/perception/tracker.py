@@ -99,6 +99,21 @@ class SceneTracker:
     def boxes(self) -> dict[str, TrackedBox]:
         return dict(self._boxes)
 
+    def enforce_cap(self, max_elements: int) -> int:
+        """Bound the INTERNAL storage (owner audit 17.12.2026 §4): prune the
+        oldest-confirmed tracks until len <= max_elements. Returns the number
+        pruned. This is memory GC, not an observation — it does not bump
+        revision or emit events; consumers resync via the next observation."""
+        if max_elements <= 0 or len(self._boxes) <= max_elements:
+            return 0
+        keep = sorted(self._boxes.values(),
+                      key=lambda t: -t.last_confirmed)[:max_elements]
+        keep_ids = {t.scene_id for t in keep}
+        dropped = [sid for sid in self._boxes if sid not in keep_ids]
+        for sid in dropped:
+            del self._boxes[sid]
+        return len(dropped)
+
     @staticmethod
     def _norm(obs) -> Observation:
         return obs if isinstance(obs, Observation) else Observation(obs)

@@ -75,6 +75,20 @@ class ResourcesConfig:
 
 
 @dataclass
+class GroundingConfig:
+    """Grounding-v4 (Florence-2) lane — owner audit 17.12.2026 §5.
+
+    Disabled by default = lightweight geometry-only mode. model_dir points
+    at swappable weights: replacing the weights needs no app rebuild.
+    """
+    enabled: bool = False
+    model_dir: str = ""
+    device: str = "cpu"
+    max_new_tokens: int = 16
+    timeout_ms: int = 5000
+
+
+@dataclass
 class HostConfig:
     capture: CaptureConfig = field(default_factory=CaptureConfig)
     perception: PerceptionConfig = field(default_factory=PerceptionConfig)
@@ -84,6 +98,7 @@ class HostConfig:
     events: EventsConfig = field(default_factory=EventsConfig)
     safety: SafetyConfig = field(default_factory=SafetyConfig)
     resources: ResourcesConfig = field(default_factory=ResourcesConfig)
+    grounding: GroundingConfig = field(default_factory=GroundingConfig)
     device_id: str = "3mv-host"
     lease_seconds: float = 60.0  # control lease lifetime; must be renewed
 
@@ -96,6 +111,7 @@ class HostConfig:
         "events": EventsConfig,
         "safety": SafetyConfig,
         "resources": ResourcesConfig,
+        "grounding": GroundingConfig,
     }
 
     @classmethod

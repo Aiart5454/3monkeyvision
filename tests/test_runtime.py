@@ -159,8 +159,13 @@ class ControlTests(unittest.TestCase):
         self.assertIn(result.status, (CommandStatus.SUCCEEDED, CommandStatus.UNKNOWN))
         clicks = [c for c in motor.calls if c[0] == "click"]
         self.assertEqual(len(clicks), 1)
-        if result.status is CommandStatus.UNKNOWN:
-            self.assertEqual(result.verification, {"injected": True, "observed": False})
+        # Owner audit 17.12.2026 §3: a static scene produces no target-related
+        # confirmation, so a bare revision bump can never yield SUCCEEDED.
+        self.assertIs(result.status, CommandStatus.UNKNOWN)
+        self.assertEqual(result.verification["injected"], True)
+        self.assertEqual(result.verification["observed"], False)
+        self.assertEqual(result.verification["condition"], "target_related")
+        self.assertIn("no_observed_effect", result.verification["detail"])
 
     def test_stale_target_never_executes(self):
         capture = MockCapture([frame()])
