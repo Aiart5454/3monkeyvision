@@ -1,0 +1,146 @@
+"""3monkey_vision host supervisor entry point (P1-3 packaging).
+
+    python -m threemonkey.app [--mock] [--port N] [--stop-file PATH]
+
+Foreground only: starts no background service, never autostarts, and the
+transport refuses non-loopback binds without TLS (spec §10). In --mock
+mode the whole chain runs on scripted frames + a recording motor; in real
+mode the host observes through the platform capture adapter — the control
+lane ships with the P0-3 verified pointer wiring and stays off until then
+(never ship an unverified injection path in an installer).
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import signal
+import sys
+from pathlib import Path
+
+from .host.config import HostConfig
+from .transport.auth import TokenStore
+from .transport.server import TransportConfig, TransportServer
+
+
+def _demo_frame():
+    """Scripted mock frame: black screen with two bright controls."""
+    import numpy as np
+    img = np.zeros((360, 640, 3), dtype=np.uint8)
+    img[60:100, 80:220] = (200, 200, 200)
+    img[200:260, 300:420] = (180, 180, 180)
+    return img
+
+
+def build_runtime(mock: bool, stop_file: Path | None):
+    """Return (runtime, cleanup_calls, mode_note). Raises IoError on
+    unsupported/headless/Wayland-only real hosts — with guidance, never
+    silently."""
+    from .host.runtime import HostRuntime
+
+    cfg = HostConfig()
+    cfg.capture.fps = 30.0
+    cfg.perception.change_detection_fps = 20.0
+
+    if mock:
+        from .host.mocks import FakeIndicator, MockCapture, MockMotor
+        runtime = HostRuntime(
+            cfg, capture=MockCapture([_demo_frame()]),
+            motor=MockMotor(), indicator=FakeIndicator(),
+        )
+        return runtime, [], "mock (scripted frames, recording motor)"
+
+    from .io import factory
+    capture, pointer, gate, hotkey = factory.make_stack(stop_file=stop_file)
+
+    def cleanup() -> None:
+        for fn in (hotkey and hotkey.stop, gate.stop,
+                   pointer.close, capture.close):
+            try:
+                if fn is not None:
+                    fn()
+            except Exception:
+                pass
+
+    # Control lane intentionally absent: P0-3 verified wiring pending.
+    runtime = HostRuntime(cfg, capture=capture, motor=None, indicator=gate)
+    note = ("real capture; observing only — the control lane ships with "
+            "the P0-3 verified pointer wiring")
+    return runtime, [cleanup], note
+
+
+async def run(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="3monkey-vision",
+        description="3monkey_vision host supervisor (foreground, loopback)",
+    )
+    parser.add_argument("--mock", action="store_true",
+                        help="scripted frames + recording motor (no GUI needed)")
+    parser.add_argument("--port", type=int, default=8765,
+                        help="transport port (0 = ephemeral)")
+    parser.add_argument("--stop-file", default="",
+                        help="path whose existence halts the host (kill switch)")
+    args = parser.parse_args(argv)
+
+    stop_file = Path(args.stop_file) if args.stop_file else None
+    runtime, cleanup, mode_note = build_runtime(args.mock, stop_file)
+
+    tokens = TokenStore()
+    server = TransportServer(
+        runtime, tokens=tokens,
+        config=TransportConfig(port=args.port),  # loopback default; TLS gate enforced
+    )
+    await server.start()
+    code = server.pairing.issue()
+    url = f"ws://127.0.0.1:{server.port}"
+
+    print("3monkey_vision host")
+    print(f"  mode:      {mode_note}")
+    print(f"  transport: {url}")
+    print(f"  pairing code (one-time): {code}")
+    print("  MCP bridge credentials (env, never CLI):")
+    print(f"    THREEMONKEY_URL={url}")
+    print(f"    THREEMONKEY_PAIRING_CODE={code}")
+    print("  remote access: wss:// with certificate over LAN/Tailscale;")
+    print("    non-loopback binds without TLS are refused.")
+    if not args.mock:
+        print("  NOTE: observing only; control lane pending P0-3 verification.")
+    print("  Ctrl+C stops the host.")
+    sys.stdout.flush()
+
+    runtime.start()
+    stopped = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stopped.set)
+        except (NotImplementedError, RuntimeError):
+            pass  # e.g. Windows proactor without add_signal_handler
+    try:
+        while not stopped.is_set():
+            if stop_file is not None and stop_file.exists():
+                break
+            if runtime.status.name == "STOPPED":
+                break
+            await asyncio.wait_for(stopped.wait(), timeout=0.5)
+    except asyncio.TimeoutError:
+        pass
+    finally:
+        await server.stop()
+        runtime.stop()
+        for fn in cleanup:
+            fn()
+    return 0
+
+
+def main() -> int:
+    try:
+        return asyncio.run(run())
+    except KeyboardInterrupt:
+        return 0
+    except Exception as exc:  # IoError guidance etc. — clear text, no traceback
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

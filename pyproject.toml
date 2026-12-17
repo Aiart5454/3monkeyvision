@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "threemonkey-vision"
 version = "0.1.0"
@@ -5,7 +9,12 @@ description = "Local AI desktop perception: typed protocol contracts, state redu
 requires-python = ">=3.11"
 dependencies = []
 
+[tool.setuptools.packages.find]
+include = ["threemonkey*"]
+
 [project.optional-dependencies]
+# Runtime deps of `python -m threemonkey.app` (host supervisor entry).
+app = ["websockets>=13,<17", "msgpack>=1.0,<2", "numpy>=1.26", "mss>=10,<11"]
 # Only for threemonkey/io (T2/T3 capture + pointer adapters), not for the core.
 io = ["mss>=10,<11"]
 # Only for desktop/viewer.py (local diagnostics), not for the core package.

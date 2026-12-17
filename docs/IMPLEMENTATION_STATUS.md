@@ -146,6 +146,37 @@ mock-хост (пагинация/фильтры observe, инъекция кл�
 проверен stdio E2E: настоящий MCP-клиент → мост-подпроцесс → транспорт →
 mock-хост → motor.click; без единого кадра около LLM.
 
+## P1-3 — упаковка (17.12.2026, в работе)
+
+Цель спеки: «не набор pip-команд, а один готовый установщик» — но
+артефакт обещаем только после фактической сборки на своей ОС
+(кросс-сборка PyInstaller с Linux на Windows запрещена).
+
+Готово на этой машине:
+- `threemonkey/app.py` — супервизор, точка входа `python -m threemonkey.app`
+  (--mock | real, --port, --stop-file): foreground-only, loopback,
+  одноразовый pairing-код и готовая MCP-строка в stdout; real-режим
+  честно observe-only (control lane — после верификации P0-3);
+- гейт `tests/test_app_launcher.py` (3 теста): pairing+snapshot через
+  реальный транспорт, SIGINT→exit 0, headless-fail без traceback;
+- `pyproject.toml`: [build-system] setuptools + discovery `threemonkey*`
+  (wheel собирается), extra `app`;
+- `packaging/ubuntu/build-deb.sh` — реальный deb
+  `dist/3monkey-vision_0.1.0_all.deb` (Architecture: all), Depends:
+  python3/numpy/opencv/websockets/msgpack (cv2 нужен на верхнем уровне
+  в perception/changes.py — проверено), SHA256SUMS; payload-тест:
+  dpkg -x → entry стартует, код выдачи, чистый выход;
+- `packaging/windows/` — рецепт без артефакта: host.spec (onedir,
+  headless-CV, без torch), windows.iss (user-level, RU/EN),
+  build-exe.ps1. EXE НЕ собран и не обещан.
+
+Осталось до закрытия P1-3:
+- полная установка deb (apt-зависимости) + uninstall-тест — на чистой
+  VM/ноутбуке (на dev-хосте apt-пакеты не ставились без согласия);
+- сборка exe+setup.exe на Windows-хосте (ноутбук/VM), SHA256,
+  clean-install тест; подпись — решение владельца;
+- weights (RapidOCR/onnx) в инсталлятор не кладём — pip-шаг в venv.
+
 ## Факты окружения
 
 - Dev-venv (Linux, headless): `.venv` на Python 3.14; пины (17.12.2026):
