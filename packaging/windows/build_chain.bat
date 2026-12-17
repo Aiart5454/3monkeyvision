@@ -1,0 +1,29 @@
+@echo off
+rem Windows build+verify chain for 3monkey_vision (P1). ASCII only.
+cd /d %USERPROFILE%\3mv\p1
+set PY=%USERPROFILE%\3mv\.venv\Scripts\python.exe
+set ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe
+
+echo === REBUILD ===
+%PY% -m PyInstaller packaging\windows\host.spec --noconfirm > pyi.log 2>&1
+findstr /i /c:"ERROR" /c:"completed successfully" pyi.log
+if not exist dist\3monkey_vision\3monkey_vision.exe (echo BUNDLE_MISSING & exit /b 1)
+
+echo === SMOKE ===
+del smoke_out.txt stop.txt 2>nul
+start "" /b cmd /c "dist\3monkey_vision\3monkey_vision.exe --mock --port 0 > smoke_out.txt 2>&1"
+ping -n 9 127.0.0.1 >nul
+echo. > stop.txt
+ping -n 8 127.0.0.1 >nul
+type smoke_out.txt
+tasklist /fi "imagename eq 3monkey_vision.exe" /fo csv /nh | find /c "3monkey"
+
+echo === ISCC ===
+if not exist "%ISCC%" (echo ISCC_NOT_FOUND & exit /b 1)
+"%ISCC%" packaging\windows\windows.iss > iscc.log 2>&1
+findstr /i /c:"Successful" /c:"Error" iscc.log
+if not exist dist\3monkey-vision-setup-0.1.0.exe (echo SETUP_MISSING & exit /b 1)
+
+echo === HASH ===
+certutil -hashfile dist\3monkey-vision-setup-0.1.0.exe SHA256 | findstr /v /i "hash"
+echo CHAIN_DONE

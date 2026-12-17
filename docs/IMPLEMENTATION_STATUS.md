@@ -172,15 +172,24 @@ mock-хост → motor.click; без единого кадра около LLM.
   pairing-код кнопкой, RU/EN переключение, видео-просмотрщик opt-in и
   независим от семантики; гейт tests/test_main_window.py (4 теста,
   DISPLAY=:99); рендер проверен скриншотом на XFCE :99;
-- `packaging/windows/` — рецепт без артефакта: host.spec (onedir,
-  headless-CV, без torch), windows.iss (user-level, RU/EN),
-  build-exe.ps1. EXE НЕ собран и не обещан.
+- `packaging/windows/` — реальный Windows-артефакт, собран и проверен
+  на эталонном ноутбуке (EliteBook G7, Win11, Python 3.12.10) 17.12:
+  host.spec (onedir, headless-CV, без torch; entry через
+  `threemonkey/_entry.py` — PyInstaller исполняет entry top-level,
+  относительные импорты в app.py падают без обёртки), windows.iss
+  (user-level, RU/EN), build_chain.bat, install_test.bat.
+  Артефакты на ноутбуке в `C:\Users\Артём\3mv\p1\dist\`:
+  `3monkey_vision\` (бандл) + `3monkey-vision-setup-0.1.0.exe`
+  (67 143 907 байт, SHA256
+  6ca7001ea308872eeadce85f1da177f1888f4df6afcf8e38bbf17cae6d70d6c5).
+  Проверено: смоук frozen exe (`--mock` → transport+pairing-код в
+  stdout, stop-file → чистый выход, 0 процессов), тихий
+  install (user-level) → запуск установленного exe → uninstall.
 
 Осталось до закрытия P1-3:
 - полная установка deb (apt-зависимости) + uninstall-тест — на чистой
   VM/ноутбуке (на dev-хосте apt-пакеты не ставились без согласия);
-- сборка exe+setup.exe на Windows-хосте (ноутбук/VM), SHA256,
-  clean-install тест; подпись — решение владельца;
+- подпись setup.exe — решение владельца (сейчас unsigned preview);
 - weights (RapidOCR/onnx) в инсталлятор не кладём — pip-шаг в venv.
 
 ## Факты окружения
