@@ -23,7 +23,7 @@
 |----|--------|--------|--------------|-----------|--------|---------------|
 | P0-0 | done | 82c7ad2 | unittest discover | 114 OK, skip=10 (system python без cv2; после .venv — 127 OK, skip=1) | — | решение владельца по истории git |
 | P0-1 | done | 0ba9f84, caa54ab | tests/test_scene.py + test_workers.py + discover | 135 OK, skip=1 (OCR gate) | — | P0-2: host runtime (viewer/capture+perception+state+mock motor) |
-| P0-2 | todo | — | host runtime: live state+events без сети | — | зависит от P0-1 | — |
+| P0-2 | done | e8c7959 | tests/test_policy.py + test_runtime.py + discover | 23 новых теста OK; suite 158 OK, skip=1; stop latency < 200 ms target на mock; live StateSnapshot+события из кадров; async-OCR лейблы доходят; stale/paused/no-lease цели не исполняются | — | P0-5: TLS-WSS транспорт (P0-3 e2e ждёт GUI-сессию ноутбука) |
 | P0-3 | todo | — | реальный verified click/type/drag на Windows | e2e на ноутбуке: задача 3mv_e2e result=1 (bat-имя), чинится | GUI-сессия ноутбука | перезапуск e2e после исправления |
 | P0-4 | todo | — | X11 adapter, затем Wayland portal | X11 e2e 9/9 PASS (адаптеры); portal не трогался | Wayland-сессия | Wayland portal smoke |
 | P0-5 | todo | — | transport/pairing/policy | — | — | после P0-2 |
