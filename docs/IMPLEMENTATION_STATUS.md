@@ -21,8 +21,8 @@
 
 | ID | Статус | Commit | Тест/команда | Результат | Блокер | Следующий шаг |
 |----|--------|--------|--------------|-----------|--------|---------------|
-| P0-0 | in_progress | (этот коммит) | unittest discover | 114 OK, skip=10 | — | решение владельца по истории git |
-| P0-1 | todo | — | тесты неподвижных объектов/отсутствия/stale OCR | — | — | регрессионные тесты до патча |
+| P0-0 | done | 82c7ad2 | unittest discover | 127 OK, skip=1 (OCR gate) | — | решение владельца по истории git |
+| P0-1 | in_progress | (см. ниже) | tests/test_scene.py + discover | 127 OK | async OCR worker | workers.py + хост-контура P0-2 |
 | P0-2 | todo | — | host runtime: live state+events без сети | — | зависит от P0-1 | — |
 | P0-3 | todo | — | реальный verified click/type/drag на Windows | e2e на ноутбуке: задача 3mv_e2e result=1 (bat-имя), чинится | GUI-сессия ноутбука | перезапуск e2e после исправления |
 | P0-4 | todo | — | X11 adapter, затем Wayland portal | X11 e2e 9/9 PASS (адаптеры); portal не трогался | Wayland-сессия | Wayland portal smoke |
@@ -31,8 +31,16 @@
 
 ## Факты окружения
 
+- Dev-venv (Linux, headless): `.venv` на Python 3.14; пины (17.12.2026):
+  numpy 2.5.5, opencv-python-headless 5.1.0.95, msgpack 1.2.4,
+  pillow 13.0.0, websockets 17.4. Прогон: `.venv/bin/python -m unittest discover -s tests`
+  → 127 tests, OK (skipped=1: OCR-интеграционный гейт T4_OCR_INTEGRATION=1).
+  System python3 без cv2 — perception-тесты раньше молча skip'ились;
+  теперь гонять только из .venv.
 - Ноутбук-эталон: Ryzen 3 PRO 4450U, 8 GB DDR4, Win11 Pro; доступ по SSH
   (адрес в локальной конфигурации, не в репо). Python 3.12.10, mss 10.2.0.
 - SSH-сессия без интерактивной window station: RegisterHotKey/GUI-хуки
-  падают с ошибкой 1459 — e2e hotkey требует запуска в пользовательской сессии.
+  падают с ошибкой 1459 — e2e hotkey требует пользовательской сессии.
+  На 17.12.2026 ~13:20 на ноутбуке никто не залогинен интерактивно (quser
+  пуст) — реальный e2e P0-3 заблокирован до входа пользователя.
 - Локальная машина разработки: EVO-X2, headless; X11 e2e на :99.
