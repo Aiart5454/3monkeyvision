@@ -166,6 +166,12 @@ mock-хост → motor.click; без единого кадра около LLM.
   python3/numpy/opencv/websockets/msgpack (cv2 нужен на верхнем уровне
   в perception/changes.py — проверено), SHA256SUMS; payload-тест:
   dpkg -x → entry стартует, код выдачи, чистый выход;
+- `desktop/main_window.py` — главное окно (§207): Tk, 5 вкладок
+  (Экран/Состояние/События/Модели/Диагностика), явный статус
+  STOPPED/OBSERVING/CONTROLLED/PAUSED, Start/Stop/Pause, одноразовый
+  pairing-код кнопкой, RU/EN переключение, видео-просмотрщик opt-in и
+  независим от семантики; гейт tests/test_main_window.py (4 теста,
+  DISPLAY=:99); рендер проверен скриншотом на XFCE :99;
 - `packaging/windows/` — рецепт без артефакта: host.spec (onedir,
   headless-CV, без torch), windows.iss (user-level, RU/EN),
   build-exe.ps1. EXE НЕ собран и не обещан.
