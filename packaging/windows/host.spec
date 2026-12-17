@@ -14,7 +14,9 @@ ROOT = os.path.abspath(os.path.join(SPECPATH, "..", ".."))
 block_cipher = None
 
 a = Analysis(
-    [os.path.join(ROOT, "threemonkey", "app.py")],
+    # _entry.py wrapper: PyInstaller runs the entry top-level, so the
+    # relative imports inside threemonkey.app would fail without it.
+    [os.path.join(ROOT, "threemonkey", "_entry.py")],
     pathex=[ROOT],
     binaries=[],
     datas=[],
