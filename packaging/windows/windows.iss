@@ -30,8 +30,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
 [Files]
-; onedir bundle produced by PyInstaller (host.spec)
+; onedir bundle produced by PyInstaller (host.spec) — GUI + host runtime
 Source: "..\..\dist\3monkey_vision\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; agent-side MCP bridge (bridge.spec) — the autonomous agent-connect package
+Source: "..\..\dist\3monkey_mcp_bridge\*"; DestDir: "{app}\mcp-bridge"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

@@ -9,6 +9,11 @@ echo === REBUILD ===
 findstr /i /c:"ERROR" /c:"completed successfully" pyi.log
 if not exist dist\3monkey_vision\3monkey_vision.exe (echo BUNDLE_MISSING & exit /b 1)
 
+echo === BRIDGE ===
+%PY% -m PyInstaller packaging\windows\bridge.spec --noconfirm > pyi_bridge.log 2>&1
+findstr /i /c:"ERROR" /c:"completed successfully" pyi_bridge.log
+if not exist dist\3monkey_mcp_bridge\3monkey_mcp_bridge.exe (echo BRIDGE_MISSING & exit /b 1)
+
 echo === SMOKE ===
 del smoke_out.txt stop.txt 2>nul
 start "" /b cmd /c "dist\3monkey_vision\3monkey_vision.exe --mock --port 0 > smoke_out.txt 2>&1"
@@ -17,6 +22,12 @@ echo. > stop.txt
 ping -n 8 127.0.0.1 >nul
 type smoke_out.txt
 tasklist /fi "imagename eq 3monkey_vision.exe" /fo csv /nh | find /c "3monkey"
+
+echo === BRIDGE SMOKE ===
+rem no THREEMONKEY_URL in env: the bridge must exit with a clear guidance line
+dist\3monkey_mcp_bridge\3monkey_mcp_bridge.exe > bridge_smoke.txt 2>&1
+type bridge_smoke.txt
+findstr /c:"THREEMONKEY_URL" bridge_smoke.txt >nul || (echo BRIDGE_SMOKE_FAIL & exit /b 1)
 
 echo === ISCC ===
 if not exist "%ISCC%" (echo ISCC_NOT_FOUND & exit /b 1)

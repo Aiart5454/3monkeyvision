@@ -5,8 +5,9 @@ Set-Location (Join-Path $PSScriptRoot "..\..")
 
 py -3.12 -m venv .venv-build
 .\.venv-build\Scripts\python -m pip install --upgrade pip
-.\.venv-build\Scripts\pip install -e ".[app,perception]" "pyinstaller>=6,<7"
+.\.venv-build\Scripts\pip install -e ".[app,perception,io,pointer,mcp,tls]" "pyinstaller>=6,<7"
 .\.venv-build\Scripts\pyinstaller packaging\windows\host.spec --noconfirm
+.\.venv-build\Scripts\pyinstaller packaging\windows\bridge.spec --noconfirm
 
 iscc packaging\windows\windows.iss
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
