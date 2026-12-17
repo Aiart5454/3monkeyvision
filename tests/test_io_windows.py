@@ -12,10 +12,15 @@ from ctypes import wintypes
 from threemonkey.io.base import DisplayGeometry, IoError
 from threemonkey.io.windows_pointer import (
     HK_ID,
+    MOD_ALT,
+    MOD_CONTROL,
+    MOD_NOREPEAT,
     MOUSEEVENTF_LEFTDOWN,
     MOUSEEVENTF_LEFTUP,
     MOUSEEVENTF_RIGHTDOWN,
     MOUSEEVENTF_RIGHTUP,
+    VK_ESCAPE,
+    WM_HOTKEY,
     INPUT,
     WindowsPointer,
     _BUTTON_FLAGS,
@@ -50,7 +55,7 @@ class FakeUser32:
         self.injected.append(int(inp.u.mi.dwFlags))
         return 1
 
-    def RegisterHotKey(self, hwnd, hid, mods, vk):  # noqa: N802
+    def RegisterHotKey(self, hwnd, hid, mods, vk) -> int:  # noqa: N802
         self.registered.append((hwnd, hid, mods, vk))
         return 1
 
@@ -101,30 +106,95 @@ class TestWindowsPointer(unittest.TestCase):
         self.assertEqual(set(_BUTTON_FLAGS), {"left", "right", "middle"})
 
 
-class TestHotkeyRegistration(unittest.TestCase):
-    def test_registers_ctrl_alt_esc(self) -> None:
-        from threemonkey.io.windows_pointer import (
-            HK_ID,
-            MOD_ALT,
-            MOD_CONTROL,
-            MOD_NOREPEAT,
-            VK_ESCAPE,
-            HotkeyKillSwitch,
-        )
+class TestHotkeyKillSwitch(unittest.TestCase):
+    """Pump-thread registration + WM_HOTKEY -> gate.stop(), against fakes."""
 
-        fake = FakeUser32()
+    class FakeGate:
+        def __init__(self) -> None:
+            self.stopped_with = None
 
-        class FakeGate:
-            def __init__(self) -> None:
-                self.stopped_with = None
+        def stop(self, reason: str = "") -> None:
+            self.stopped_with = reason
 
-            def stop(self, reason: str = "") -> None:
-                self.stopped_with = reason
+    class PumpUser32(FakeUser32):
+        """user32 fake with a scripted message queue."""
 
-        gate = FakeGate()
+        def __init__(self, messages=(), register_ok=True) -> None:
+            super().__init__()
+            self._messages = list(messages)
+            self._register_ok = register_ok
+            self.call_order: list[str] = []
+
+        def PeekMessageW(self, ref, hwnd, min_, max_, flags):  # noqa: N802
+            self.call_order.append("peek")
+            return 0
+
+        def RegisterHotKey(self, hwnd, hid, mods, vk):  # noqa: N802
+            self.call_order.append("register")
+            self.registered.append((hwnd, hid, mods, vk))
+            return 1 if self._register_ok else 0
+
+        def GetMessageW(self, ref, hwnd, min_, max_):  # noqa: N802
+            if not self._messages:
+                return 0  # quit the pump
+            message = self._messages.pop(0)
+            msg = ctypes.cast(ref, ctypes.POINTER(wintypes.MSG)).contents
+            msg.message = message[0]
+            msg.wParam = message[1]
+            return 1
+
+        def UnregisterHotKey(self, hwnd, hid):  # noqa: N802
+            self.call_order.append("unregister")
+            return 1
+
+        def TranslateMessage(self, ref):  # noqa: N802
+            return 1
+
+        def DispatchMessageW(self, ref):  # noqa: N802
+            return 0
+
+    def _make(self, **kw):
+        from threemonkey.io.windows_pointer import HotkeyKillSwitch
+
+        gate = self.FakeGate()
+        fake = self.PumpUser32(**kw)
         hk = HotkeyKillSwitch(gate, user32=fake)
-        # start() would spawn the pump thread; test registration only
-        self.assertTrue(fake.RegisterHotKey(None, HK_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_ESCAPE))
+        return hk, gate, fake
+
+    def test_pump_creates_queue_then_registers(self) -> None:
+        hk, gate, fake = self._make()
+        hk._running = True
+        hk._pump()  # synchronous: GetMessageW returns 0 -> exits
+        self.assertEqual(fake.call_order[:2], ["peek", "register"])
+        hwnd, hid, mods, vk = fake.registered[0]
+        self.assertEqual((hwnd, hid), (None, HK_ID))
+        self.assertEqual(mods, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT)
+        self.assertEqual(vk, VK_ESCAPE)
+
+    def test_hotkey_message_stops_gate(self) -> None:
+        hk, gate, fake = self._make(messages=[(WM_HOTKEY, HK_ID)])
+        hk._running = True
+        hk._pump()
+        self.assertEqual(gate.stopped_with, "hotkey Ctrl+Alt+Esc")
+        self.assertIn("unregister", fake.call_order)
+
+    def test_foreign_hotkey_ignored(self) -> None:
+        hk, gate, fake = self._make(messages=[(WM_HOTKEY, 0x9999)])
+        hk._running = True
+        hk._pump()
+        self.assertIsNone(gate.stopped_with)
+
+    def test_registration_failure_reported(self) -> None:
+        hk, gate, fake = self._make(register_ok=False)
+        hk._running = True
+        hk._pump()
+        self.assertFalse(hk._ok)
+        self.assertIsNone(gate.stopped_with)
+
+    def test_start_raises_on_registration_failure(self) -> None:
+        hk, gate, fake = self._make(register_ok=False)
+        with self.assertRaises(IoError):
+            hk.start()
 
 
 if __name__ == "__main__":

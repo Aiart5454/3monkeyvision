@@ -9,7 +9,6 @@ RegisterHotKey pump must fire gate.stop() — end-to-end, no mocks.
 from __future__ import annotations
 
 import ctypes
-import os
 import sys
 import tempfile
 import time
@@ -134,10 +133,12 @@ def main() -> int:
         checks.append(("lease_granted", gate.lease_active, "lease active"))
         time.sleep(0.6)  # overlay map + paint
 
-        # 6. indicator visible in frame (+ evidence PNG)
+        # 6. indicator visible in frame (+ evidence PNG next to the snapshot)
         frame2 = capture.grab(did)
         hits = indicator_pixels(frame2)
-        evidence = save_evidence(frame2, Path(os.environ["USERPROFILE"]) / "3mv" / "e2e_t2_indicator.png")
+        evidence = save_evidence(
+            frame2, Path(__file__).resolve().parents[1] / "e2e_t2_indicator.png"
+        )
         checks.append(("indicator_visible", hits > 50, f"{hits} indicator px; {evidence}"))
 
         # 7. move -> cursor follows (target away from start)

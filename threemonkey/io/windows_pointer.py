@@ -19,6 +19,7 @@ from .base import DisplayGeometry, IoError
 INPUT_MOUSE = 0
 WM_HOTKEY = 0x0312
 WM_QUIT = 0x0012
+PM_NOREMOVE = 0x0000
 HK_ID = 0xB011
 MOD_ALT = 0x0001
 MOD_CONTROL = 0x0002
@@ -82,6 +83,10 @@ def _load_user32():
         pass
     u.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
     u.RegisterHotKey.restype = wintypes.BOOL
+    u.PeekMessageW.argtypes = [
+        ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT, wintypes.UINT
+    ]
+    u.PeekMessageW.restype = wintypes.BOOL
     u.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
     u.UnregisterHotKey.restype = wintypes.BOOL
     u.GetMessageW.argtypes = [
@@ -156,6 +161,10 @@ class HotkeyKillSwitch:
 
     Local kill switch (AGENTS.md): works with the network down. After
     firing it unregisters and exits — the kill is irreversible.
+
+    Registration happens inside the pump thread: a thread-registered
+    hot key (hwnd=NULL) requires a message queue on the calling thread,
+    and WM_HOTKEY is delivered to the queue of the registering thread.
     """
 
     def __init__(
@@ -173,27 +182,43 @@ class HotkeyKillSwitch:
         self._thread: threading.Thread | None = None
         self._thread_id: int | None = None
         self._running = False
+        self._ready = threading.Event()
+        self._ok = False
 
     def start(self) -> None:
-        if not self._user32.RegisterHotKey(None, HK_ID, self._mods, self._vk):
-            raise IoError("RegisterHotKey failed (hotkey already taken?)")
+        self._ready.clear()
+        self._ok = False
         self._running = True
         self._thread = threading.Thread(target=self._pump, daemon=True, name="3mv-hotkey")
         self._thread.start()
+        if not self._ready.wait(timeout=5):
+            self._running = False
+            raise IoError("hotkey pump did not start within 5s")
+        if not self._ok:
+            self._running = False
+            raise IoError("RegisterHotKey failed (hotkey already taken?)")
 
     def _pump(self) -> None:
-        self._thread_id = threading.get_ident()  # OS thread id on Windows
+        u = self._user32
         msg = wintypes.MSG()
+        # PeekMessage(PM_NOREMOVE) creates the thread's message queue —
+        # RegisterHotKey(hwnd=NULL) fails without it.
+        u.PeekMessageW(ctypes.byref(msg), None, 0, 0, PM_NOREMOVE)
+        self._thread_id = threading.get_ident()  # OS thread id on Windows
+        self._ok = bool(u.RegisterHotKey(None, HK_ID, self._mods, self._vk))
+        self._ready.set()
+        if not self._ok:
+            return
         while self._running:
-            ret = self._user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+            ret = u.GetMessageW(ctypes.byref(msg), None, 0, 0)
             if ret in (0, -1):
                 break
             if msg.message == WM_HOTKEY and msg.wParam == HK_ID:
                 self._gate.stop("hotkey Ctrl+Alt+Esc")
-                self._user32.UnregisterHotKey(None, HK_ID)
+                u.UnregisterHotKey(None, HK_ID)
                 break
-            self._user32.TranslateMessage(ctypes.byref(msg))
-            self._user32.DispatchMessageW(ctypes.byref(msg))
+            u.TranslateMessage(ctypes.byref(msg))
+            u.DispatchMessageW(ctypes.byref(msg))
 
     def stop(self) -> None:
         """Stop the pump (also used after a kill fired)."""
