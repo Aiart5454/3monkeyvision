@@ -50,6 +50,7 @@ def build_runtime(mock: bool, stop_file: Path | None):
         return runtime, [], "mock (scripted frames, recording motor)"
 
     from .io import factory
+    from .perception.ocr import make_backend
     capture, pointer, gate, hotkey = factory.make_stack(stop_file=stop_file)
 
     def cleanup() -> None:
@@ -61,10 +62,17 @@ def build_runtime(mock: bool, stop_file: Path | None):
             except Exception:
                 pass
 
+    # Audit P0-3: real OCR backend wired into the runtime (lazy import,
+    # honest degradation when rapidocr/weights are missing).
+    ocr_backend = make_backend()
+    ocr_note = ("; OCR: rapidocr" if ocr_backend is not None
+                else "; OCR UNAVAILABLE — change detection only")
+
     # Control lane intentionally absent: P0-3 verified wiring pending.
-    runtime = HostRuntime(cfg, capture=capture, motor=None, indicator=gate)
+    runtime = HostRuntime(cfg, capture=capture, motor=None, indicator=gate,
+                          ocr_backend=ocr_backend)
     note = ("real capture; observing only — the control lane ships with "
-            "the P0-3 verified pointer wiring")
+            "the P0-3 verified pointer wiring" + ocr_note)
     return runtime, [cleanup], note
 
 
