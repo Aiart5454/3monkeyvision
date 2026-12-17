@@ -4,13 +4,18 @@
 # in one environment (spec §35); GUI stays Tk + Pillow (desktop/viewer.py).
 
 # -*- mode: python ; coding: utf-8 -*-
+import os
 from PyInstaller.utils.hooks import collect_submodules
+
+# SPECPATH = packaging\windows\; the repo root is two levels up.
+# Relative script paths resolve against the spec dir, not cwd — anchor them.
+ROOT = os.path.abspath(os.path.join(SPECPATH, "..", ".."))
 
 block_cipher = None
 
 a = Analysis(
-    [r"threemonkey\app.py"],
-    pathex=[],
+    [os.path.join(ROOT, "threemonkey", "app.py")],
+    pathex=[ROOT],
     binaries=[],
     datas=[],
     hiddenimports=[
