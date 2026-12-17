@@ -27,8 +27,8 @@
 | P0-2a | done | 7b34573 | tests/test_audit_fixes.py (25 регрессионных) + discover | 183 OK, skip=1; все 5 замечаний аудита закрыты (ниже) | — | P0-5: TLS-WSS транспорт |
 | P0-3 | todo | — | реальный verified click/type/drag на Windows | e2e на ноутбуке: задача 3mv_e2e result=1 (bat-имя), чинится | GUI-сессия ноутбука | перезапуск e2e после исправления |
 | P0-4 | todo | — | X11 adapter, затем Wayland portal | X11 e2e 9/9 PASS (адаптеры); portal не трогался | Wayland-сессия | Wayland portal smoke |
-| P0-5 | done | 5619dfa | tests/test_transport.py (28 гейт-тестов) + discover | 211 OK, skip=1; auth/pairing/replay/scope/lease/TLS/rate/size — все отказы закрыты кодами 4400/4401/4429; TLS: cafile или pin, ws только loopback | e2e поверх реальной GUI-сессии — вместе с P0-3 | P0-6: MCP-плагин поверх transport client |
-| P0-6 | todo | — | MCP bridge + E2E с текстовым агентом | — | — | после P0-5 |
+| P0-5 | done | 5619dfa | tests/test_transport.py (28 гейт-тестов) + discover | 211 OK, skip=1; auth/pairing/replay/scope/lease/TLS/rate/size — все отказы закрыты кодами 4400/4401/4429; TLS: cafile или pin, ws только loopback | e2e поверх реальной GUI-сессии — вместе с P0-3 | P0-6 готов (b00302d); далее P1 |
+| P0-6 | done | b00302d | tests/test_mcp_bridge.py (14 гейт-тестов) + stdio E2E smoke | 225 OK, skip=1; мост = клиент транспорта, 9 инструментов, машинные коды ошибок, verify-условия, секреты только из env | e2e с реальным GUI — вместе с P0-3 | P1: упаковка/инсталляторы |
 
 ## Аудит Host Runtime 17.12.2026 — исправления (перед P0-5/P0-6)
 
@@ -111,12 +111,48 @@ TTL 5 мин, лимит попыток, confirm-consumes; сессионные 
 с `deadline_ms` и `idempotency_key`; `test_protocol` расширен (спека:
 расширение контракта — только с тестом).
 
+## P0-6 — MCP-мост (17.12.2026, commit b00302d)
+
+`threemonkey/integrations/mcp_bridge.py` — stdio MCP-сервер на стороне
+агента (официальный SDK `mcp>=1.30,<2`, FastMCP v1). Мост — только
+клиент аутентифицированной сессии P0-5; сам никогда не инъецирует ввод.
+
+Инструменты (типы схем, компактный вывод):
+- `observe` — состояние UI: ≤100 элементов за вызов, пагинация
+  `offset/next_offset`, фильтры role / label_contains / display_id;
+- `click` / `type_text` / `hotkey` — команды с revision-гардом (stale
+  не исполняются хостом), `expected_label` (локальный пре-чек + хостовая
+  проверка expected_text) и `verify` — условие подтверждения хостом;
+- `get_state` / `poll_events` — сессия, scope, revision, буфер событий;
+- `stop` — kill switch, доступен любой аутентифицированной сессии;
+- `pause` / `resume`.
+
+Честность статусов: `succeeded`/`unknown` → ok (unknown = ввод
+подтверждён, эффект не наблюдаем — verification в payload);
+`cancelled`/`failed` → ok=false с машинным кодом (`cancelled`,
+`host_stopped`, `command_failed`, `scope_denied`, `lease_unavailable`,
+`label_mismatch`, `invalid_target`, `not_connected`, `timeout`,
+`transport_error`).
+
+Безопасность: креды только из env (`THREEMONKEY_URL` +
+`THREEMONKEY_TOKEN`|`THREEMONKEY_PAIRING_CODE`, wss требует
+`THREEMONKEY_CAFILE`/`THREEMONKEY_PIN_SHA256`); stdout занят только
+протоколом MCP, логи — stderr.
+
+Гейт: `tests/test_mcp_bridge.py` — 14 тестов через реальный транспорт и
+mock-хост (пагинация/фильтры observe, инъекция клика, stale-revision
+без инъекции, label-guard, observe-only без inject, kill switch,
+регистрация инструментов, env-конфиг, маппинг ошибок). Отдельно
+проверен stdio E2E: настоящий MCP-клиент → мост-подпроцесс → транспорт →
+mock-хост → motor.click; без единого кадра около LLM.
+
 ## Факты окружения
 
 - Dev-venv (Linux, headless): `.venv` на Python 3.14; пины (17.12.2026):
   numpy 2.5.5, opencv-python-headless 5.1.0.95, msgpack 1.2.4,
   pillow 13.0.0, websockets 17.4. Прогон: `.venv/bin/python -m unittest discover -s tests`
-  → 183 tests, OK (skipped=1: OCR-интеграционный гейт T4_OCR_INTEGRATION=1).
+  → 225 tests, OK (skipped=1: OCR-интеграционный гейт T4_OCR_INTEGRATION=1).
+  Extra для моста: `pip install ".[mcp]"` (mcp 1.30.0, websockets 17.4).
   System python3 без cv2 — perception-тесты раньше молча skip'ились;
   теперь гонять только из .venv.
 - Ноутбук-эталон: Ryzen 3 PRO 4450U, 8 GB DDR4, Win11 Pro; доступ по SSH
