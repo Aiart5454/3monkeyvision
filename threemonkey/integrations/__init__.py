@@ -1,0 +1,1 @@
+"""Agent-side integrations (P0-6): MCP bridge over the authenticated transport."""

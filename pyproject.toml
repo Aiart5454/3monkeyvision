@@ -14,5 +14,8 @@ viewer = ["mss>=10,<11", "opencv-python>=4.10,<5", "Pillow>=10,<13"]
 perception = ["numpy>=1.26", "opencv-python-headless>=4.9", "rapidocr>=3.0", "onnxruntime>=1.17"]
 # Only for threemonkey/pointer (T8 pointer lane server), not for the core package.
 pointer = ["msgpack>=1.0,<2", "websockets>=13,<17", "numpy>=1.26", "Pillow>=10"]
+# Only for threemonkey/integrations/mcp_bridge.py (P0-6 agent-side MCP stdio server).
+# mcp<2: FastMCP v1 API (mcp 2.x renamed it to MCPServer).
+mcp = ["mcp>=1.30,<2", "websockets>=13,<17"]
 # Florence-2 inference for the pointer lane backend (large download; CPU-first).
 pointer-model = ["torch>=2.2", "transformers>=4.44"]
