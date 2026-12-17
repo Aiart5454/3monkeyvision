@@ -1,7 +1,10 @@
-"""P1 main-window gate: the window must build, cycle Start/Stop against a
-mock runtime, switch RU/EN, and issue a real one-time pairing code."""
+"""P0 main-window gate: the window must build with an AUTO-STARTED transport
+(server and GUI share one entry point), cycle Start/Stop against a mock
+runtime, switch RU/EN, issue/rotate one-time pairing codes, manage authorized
+agents (list/revoke) and produce a ready-made MCP JSON."""
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time
@@ -32,14 +35,15 @@ class MainWindowGateTests(unittest.TestCase):
         from threemonkey.app import build_runtime
         import main_window
         runtime, _cleanup, _note = build_runtime(mock=True, stop_file=None)
-        win = main_window.MainWindow(runtime)
+        # ephemeral transport port: tests must never fight over 8765
+        win = main_window.MainWindow(runtime, transport_port=0)
         self.addCleanup(win.close)
         return win
 
-    def test_five_tabs_and_status_cycle(self):
+    def test_six_tabs_and_status_cycle(self):
         win = self._window()
         win.update()
-        self.assertEqual(len(win.nb.tabs()), 5)
+        self.assertEqual(len(win.nb.tabs()), 6)
         self.assertEqual(win.runtime.status.value.upper(), "STOPPED")
         win.on_start()
         win.update()
@@ -47,6 +51,19 @@ class MainWindowGateTests(unittest.TestCase):
         win.on_start()  # Start button acts as Stop while running
         win.update()
         self.assertEqual(win.runtime.status.value.upper(), "STOPPED")
+
+    def test_transport_auto_starts_with_the_app(self):
+        """Audit P0: the user must not run GUI and server separately —
+        the transport is up (URL + one-time code) before any button press."""
+        win = self._window()
+        deadline = time.time() + 6
+        while not getattr(win._transport, "url", "") and time.time() < deadline:
+            win.update()
+            time.sleep(0.05)
+        tp = win._transport
+        self.assertTrue(tp.url, f"transport did not auto-start: {tp.error}")
+        self.assertTrue(tp.url.startswith("ws://127.0.0.1:"))
+        self.assertRegex(tp.code, r"^[0-9a-f]{16,}$")
 
     def test_language_switch_retexts(self):
         win = self._window()
@@ -56,27 +73,92 @@ class MainWindowGateTests(unittest.TestCase):
         win.update()
         self.assertEqual(win.start_btn.cget("text"), "Start")
         self.assertIn("Live", [win.nb.tab(t, "text") for t in win.nb.tabs()])
+        self.assertIn("Agents", [win.nb.tab(t, "text") for t in win.nb.tabs()])
 
     def test_render_passes_do_not_raise(self):
         win = self._window()
         win.update()
         win._render_state()
         win._render_events()
+        win._render_agents()
         win._render_models()
         win._render_diag()
         win.update()
 
-    def test_pair_button_issues_one_time_code(self):
+    def test_pair_button_rotates_one_time_code(self):
         win = self._window()
-        win.on_pair()
         deadline = time.time() + 6
         while not getattr(win._transport, "code", "") and time.time() < deadline:
             win.update()
             time.sleep(0.05)
-        code = getattr(win._transport, "code", "")
-        self.assertTrue(code, "pairing server did not issue a code")
+        old = win._transport.code
+        win.on_pair()
+        new = win._transport.code
+        self.assertTrue(new and new != old, "Pair must rotate the code")
+        self.assertRegex(new, r"^[0-9a-f]{16,}$")
         self.assertTrue(win._transport.url.startswith("ws://127.0.0.1:"))
-        self.assertRegex(code, r"^[0-9a-f]{16,}$")
+
+    def test_agents_tab_lists_issues_and_revokes(self):
+        """Audit P0: authorized-agent management + access revocation."""
+        win = self._window()
+        tp = win._transport
+        deadline = time.time() + 6
+        while tp.server is None and time.time() < deadline:
+            win.update()
+            time.sleep(0.05)
+        self.assertIsNotNone(tp.server, "transport server never came up")
+        server = tp.server
+        from threemonkey.transport.auth import Scope
+        raw, session = server.tokens.issue(
+            [Scope.OBSERVE.value], ttl_seconds=120)
+        win._render_agents()
+        win.update()
+        iids = win.agents_tree.get_children()
+        self.assertIn(session.token_id, iids)
+        # revoke through the UI action path
+        win.agents_tree.selection_set(session.token_id)
+        win._revoke_selected()
+        win.update()
+        listed = {r["token_id"]: r for r in server.tokens.list_tokens()}
+        self.assertTrue(listed[session.token_id]["revoked"])
+        # raw token must never surface in the UI
+        tree_blob = " ".join(
+            str(v) for iid in win.agents_tree.get_children()
+            for v in win.agents_tree.item(iid, "values"))
+        self.assertNotIn(raw, tree_blob)
+
+    def test_mcp_json_is_ready_to_paste(self):
+        win = self._window()
+        tp = win._transport
+        deadline = time.time() + 6
+        while not tp.url and time.time() < deadline:
+            win.update()
+            time.sleep(0.05)
+        cfg = json.loads(tp.mcp_json())
+        srv = cfg["mcpServers"]["3monkey_vision"]
+        self.assertEqual(srv["args"], ["-m", "threemonkey.integrations.mcp_bridge"])
+        self.assertEqual(srv["env"]["THREEMONKEY_URL"], tp.url)
+        self.assertRegex(srv["env"]["THREEMONKEY_PAIRING_CODE"], r"^[0-9a-f]{16,}$")
+
+    def test_remote_bind_without_tls_is_refused(self):
+        """Audit rule: never expose an unauthenticated server externally —
+        validate_bind must refuse 0.0.0.0 without TLS material."""
+        win = self._window()
+        tp = win._transport
+        deadline = time.time() + 6
+        while not tp.url and time.time() < deadline:
+            win.update()
+            time.sleep(0.05)
+        win.net_host_var.set("0.0.0.0")
+        win.net_port_var.set("0")
+        win.net_tls_var.set(False)
+        win._apply_network()
+        self.assertIn("ERROR", win.status_var.get())
+        # restore a working loopback transport for the remaining assertions
+        win.net_host_var.set("127.0.0.1")
+        win.net_tls_var.set(False)
+        win._apply_network()
+        self.assertTrue(win._transport.url.startswith("ws://127.0.0.1:"))
 
 
 if __name__ == "__main__":

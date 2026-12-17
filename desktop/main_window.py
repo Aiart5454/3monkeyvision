@@ -48,6 +48,16 @@ TEXT = {
         "fps_an": "FPS анализ", "revision": "Ревизия", "elements_n": "Элементов",
         "dropped": "Отброшено по лимиту", "stop_lat": "Задержка стопа, мс",
         "errors": "Ошибки", "none": "—", "stopped_msg": "Остановлено",
+        "tab_agents": "Агенты", "agents_refresh": "Обновить",
+        "agents_revoke": "Отозвать доступ", "mcp_json": "MCP JSON",
+        "col_token": "Токен", "col_scopes": "Права", "col_expires": "Истекает, с",
+        "col_status": "Статус", "status_active": "активен",
+        "status_revoked": "отозван", "status_expired": "истёк",
+        "net_host": "Хост", "net_port": "Порт", "net_tls": "TLS (защищённый транспорт)",
+        "net_apply": "Применить", "conn_log": "Журнал подключений",
+        "copy": "Копировать", "close_btn": "Закрыть",
+        "transport_none": "транспорт не запущен",
+        "no_agents": "нет авторизованных агентов",
     },
     "en": {
         "title": "3monkey_vision",
@@ -69,6 +79,16 @@ TEXT = {
         "fps_an": "Analysis FPS", "revision": "Revision", "elements_n": "Elements",
         "dropped": "Dropped over cap", "stop_lat": "Stop latency, ms",
         "errors": "Errors", "none": "—", "stopped_msg": "Stopped",
+        "tab_agents": "Agents", "agents_refresh": "Refresh",
+        "agents_revoke": "Revoke access", "mcp_json": "MCP JSON",
+        "col_token": "Token", "col_scopes": "Scopes", "col_expires": "Expires, s",
+        "col_status": "Status", "status_active": "active",
+        "status_revoked": "revoked", "status_expired": "expired",
+        "net_host": "Host", "net_port": "Port", "net_tls": "TLS (secure transport)",
+        "net_apply": "Apply", "conn_log": "Connection log",
+        "copy": "Copy", "close_btn": "Close",
+        "transport_none": "transport not running",
+        "no_agents": "no authorized agents",
     },
 }
 
@@ -80,20 +100,45 @@ STATUS_COLORS = {
 
 _TAB_BUILDERS = (
     ("_tab_live", "tab_live"), ("_tab_state", "tab_state"),
-    ("_tab_events", "tab_events"), ("_tab_models", "tab_models"),
-    ("_tab_diag", "tab_diag"),
+    ("_tab_events", "tab_events"), ("_tab_agents", "tab_agents"),
+    ("_tab_models", "tab_models"), ("_tab_diag", "tab_diag"),
 )
 
 
+def _app_data_dir() -> Path:
+    """Per-user app data dir (TLS material, future caches). Zero-config:
+    created on demand, never requires the user to edit files."""
+    if os.name == "nt":
+        base = Path(os.environ.get("APPDATA")
+                    or Path.home() / "AppData" / "Roaming")
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME")
+                    or Path.home() / ".local" / "share")
+    d = base / "3monkey_vision"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
 class MainWindow(tk.Tk):
-    def __init__(self, runtime: HostRuntime, lang: str = "ru") -> None:
+    def __init__(self, runtime: HostRuntime, lang: str = "ru",
+                 transport: "_HostTransport | None" = None,
+                 transport_port: int = 8765) -> None:
         super().__init__()
         self.runtime = runtime
         self.lang = lang
         self._event_seq = 0
         self._video = False
         self._video_thread = None
-        self._transport = None  # lazy pairing server thread
+        # Audit P0 (single entry point): the transport server starts
+        # automatically with the app — the user never runs GUI and server
+        # separately. An injected transport (tests) is used as-is.
+        self._transport = transport
+        if self._transport is None:
+            self._transport = _HostTransport(
+                runtime, on_session=self._on_agent_session,
+                port=transport_port)
+            self._transport.start()
+        self._agent_log: list[str] = []
         self.title(self.t("title"))
         self.geometry("980x680")
         self._build_topbar()
@@ -131,6 +176,9 @@ class MainWindow(tk.Tk):
         self.status_lab.pack(side="left", padx=(0, 14))
         self.info_var = tk.StringVar()
         ttk.Label(bar, textvariable=self.info_var).pack(side="left")
+        self.transport_var = tk.StringVar(value=self.t("transport_none"))
+        ttk.Label(bar, textvariable=self.transport_var,
+                  foreground="#555555").pack(side="left", padx=10)
         self.start_btn = ttk.Button(bar, command=self.on_start)
         self.start_btn.pack(side="right", padx=2)
         self.start_btn._i18n = "start"
@@ -154,6 +202,13 @@ class MainWindow(tk.Tk):
         except Exception:
             dev = socket.gethostname()
         self.info_var.set(f"{self.t('device')}: {dev}  |  {self.t('version')}: {__version__}")
+        tp = self._transport
+        if tp is not None and tp.url:
+            self.transport_var.set(f"{tp.url}  |  {self.t('pairing')}: {tp.code[:8]}…")
+        elif tp is not None and tp.error:
+            self.transport_var.set(f"ERROR: {tp.error}")
+        else:
+            self.transport_var.set(self.t("transport_none"))
         self.pause_btn.config(text=self.t("resume") if st == "CONTROLLED" else self.t("pause"))
         self.start_btn.config(text=self.t("stop") if st != "STOPPED" else self.t("start"))
 
@@ -216,6 +271,54 @@ class MainWindow(tk.Tk):
         self.event_tree.pack(fill="both", expand=True, padx=6, pady=(0, 6))
         self._events: list[dict] = []
 
+    def _tab_agents(self) -> None:
+        """Audit P0: authorized-agent management, access revocation,
+        first-connection log, ready-made MCP JSON, network settings."""
+        fr = ttk.Frame(self.nb)
+        self.nb.add(fr, text=self.t("tab_agents"))
+        fr._i18n = "tab_agents"
+        cols = ("token", "scopes", "expires", "status")
+        self.agents_tree = ttk.Treeview(fr, columns=cols, show="headings",
+                                        height=6)
+        for c, key, w in zip(cols, ("col_token", "col_scopes", "col_expires",
+                                    "col_status"), (260, 180, 100, 110)):
+            self.agents_tree.heading(c, text=self.t(key))
+            self.agents_tree.column(c, width=w)
+        self.agents_tree.pack(fill="x", padx=6, pady=(6, 0))
+        bar = ttk.Frame(fr)
+        bar.pack(fill="x", padx=6, pady=4)
+        ttk.Button(bar, text=self.t("agents_refresh"),
+                   command=self._render_agents).pack(side="left")
+        ttk.Button(bar, text=self.t("agents_revoke"),
+                   command=self._revoke_selected).pack(side="left", padx=6)
+        ttk.Button(bar, text=self.t("mcp_json"),
+                   command=self._show_mcp_json).pack(side="left")
+        # -- network settings (zero-config secure transport) ----------------
+        net = ttk.LabelFrame(fr, text=self.t("net_host"))
+        net.pack(fill="x", padx=6, pady=4)
+        self.net_host_var = tk.StringVar(value="127.0.0.1")
+        self.net_port_var = tk.StringVar(value="8765")
+        self.net_tls_var = tk.BooleanVar(value=False)
+        ttk.Label(net, text=self.t("net_host") + ":").grid(row=0, column=0,
+                                                            padx=(6, 2), pady=4)
+        host_cb = ttk.Combobox(net, textvariable=self.net_host_var, width=14,
+                               values=["127.0.0.1", "0.0.0.0"], state="readonly")
+        host_cb.grid(row=0, column=1, sticky="w")
+        ttk.Label(net, text=self.t("net_port") + ":").grid(row=0, column=2,
+                                                            padx=(12, 2))
+        ttk.Entry(net, textvariable=self.net_port_var, width=8).grid(
+            row=0, column=3, sticky="w")
+        ttk.Checkbutton(net, text=self.t("net_tls"),
+                        variable=self.net_tls_var).grid(row=0, column=4,
+                                                         padx=12)
+        ttk.Button(net, text=self.t("net_apply"),
+                   command=self._apply_network).grid(row=0, column=5, padx=6)
+        # -- connection log ---------------------------------------------------
+        self._label(fr, "conn_log").pack(anchor="w", padx=6)
+        self.conn_text = tk.Text(fr, height=6, wrap="word")
+        self.conn_text.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        self.conn_text.config(state="disabled")
+
     def _tab_models(self) -> None:
         fr = ttk.Frame(self.nb)
         self.nb.add(fr, text=self.t("tab_models"))
@@ -265,16 +368,111 @@ class MainWindow(tk.Tk):
         self._refresh_topbar()
 
     def on_pair(self) -> None:
-        """One-time pairing code from a loopback transport server (lazy)."""
-        if self._transport is None:
+        """Re-issue a fresh one-time pairing code (transport auto-starts
+        with the app; this button only rotates the code)."""
+        tp = self._transport
+        if tp is None:
+            self.status_var.set(f"ERROR: {self.t('transport_none')}")
+            return
+        code = tp.reissue_code()
+        if not code:
+            self.status_var.set(f"ERROR: {tp.error or self.t('transport_none')}")
+            return
+        self.status_var.set(f"{self.t('pairing')}: {code} ({tp.url})")
+        self._agent_log.append(
+            f"{time.strftime('%H:%M:%S')}  new code issued for {tp.url}")
+
+    def _on_agent_session(self, info: dict) -> None:
+        """Transport-thread hook: an agent session authenticated. Thread-safe
+        by construction — only appends; rendering happens in _tick."""
+        mark = " (first connection)" if info.get("paired_now") else ""
+        self._agent_log.append(
+            f"{time.strftime('%H:%M:%S')}  session {info.get('session_id', '')[:8]}…"
+            f" token {info.get('token_id', '')[:8]}…{mark}")
+        del self._agent_log[:-100]
+
+    def _render_agents(self) -> None:
+        tp = self._transport
+        tree = getattr(self, "agents_tree", None)
+        if tree is None:
+            return
+        rows = []
+        if tp is not None and tp.server is not None:
             try:
-                self._transport = _PairingServer(self.runtime)
-                self._transport.start()
-            except Exception as exc:
-                self.status_var.set(f"ERROR: {exc}")
-                return
-        self.status_var.set(f"{self.t('pairing')}: {self._transport.code} "
-                            f"({self._transport.url})")
+                rows = tp.server.tokens.list_tokens()
+            except Exception:
+                rows = []
+        tree.delete(*tree.get_children())
+        for r in rows:
+            status = (self.t("status_revoked") if r["revoked"]
+                      else self.t("status_expired") if r["expired"]
+                      else self.t("status_active"))
+            tree.insert("", "end", iid=r["token_id"], values=(
+                r["token_id"][:16], ", ".join(r["scopes"]),
+                r["expires_in_s"], status))
+        if not rows:
+            tree.insert("", "end", values=(self.t("no_agents"), "", "", ""))
+        self.conn_text.config(state="normal")
+        self.conn_text.delete("1.0", "end")
+        self.conn_text.insert("1.0", "\n".join(reversed(self._agent_log[-30:]))
+                              or self.t("none"))
+        self.conn_text.config(state="disabled")
+
+    def _revoke_selected(self) -> None:
+        """Audit P0: instant access revocation from the host UI."""
+        tp = self._transport
+        sel = self.agents_tree.selection()
+        if tp is None or tp.server is None or not sel:
+            return
+        for token_id in sel:
+            tp.server.tokens.revoke_token_id(token_id)
+            self._agent_log.append(
+                f"{time.strftime('%H:%M:%S')}  access revoked for token {token_id[:8]}…")
+        self._render_agents()
+
+    def _show_mcp_json(self) -> None:
+        """Ready-made client config: paste into the agent's MCP settings."""
+        tp = self._transport
+        if tp is None:
+            return
+        payload = tp.mcp_json()
+        dlg = tk.Toplevel(self)
+        dlg.title(self.t("mcp_json"))
+        dlg.geometry("640x360")
+        text = tk.Text(dlg, wrap="none")
+        text.pack(fill="both", expand=True, padx=6, pady=6)
+        text.insert("1.0", payload)
+        text.config(state="disabled")
+
+        def _copy() -> None:
+            self.clipboard_clear()
+            self.clipboard_append(payload)
+
+        bar = ttk.Frame(dlg)
+        bar.pack(fill="x", padx=6, pady=(0, 6))
+        ttk.Button(bar, text=self.t("copy"), command=_copy).pack(side="left")
+        ttk.Button(bar, text=self.t("close_btn"),
+                   command=dlg.destroy).pack(side="right")
+
+    def _apply_network(self) -> None:
+        """Re-point the transport (host/port/TLS). Remote binds require TLS —
+        enforced by validate_bind; certificates are generated automatically."""
+        tp = self._transport
+        if tp is None:
+            return
+        host = self.net_host_var.get().strip() or "127.0.0.1"
+        try:
+            port = int(self.net_port_var.get().strip() or "8765")
+        except ValueError:
+            self.status_var.set("ERROR: port")
+            return
+        tls = bool(self.net_tls_var.get())
+        try:
+            tp.apply_network(host=host, port=port, tls=tls)
+        except Exception as exc:
+            self.status_var.set(f"ERROR: {exc}")
+            return
+        self._render_agents()
 
     def on_lang(self) -> None:
         self.lang = "en" if self.lang == "ru" else "ru"
@@ -301,6 +499,7 @@ class MainWindow(tk.Tk):
             self._refresh_topbar()
             self._render_state()
             self._render_events()
+            self._render_agents()
             self._render_models()
             self._render_diag()
         except Exception:
@@ -413,40 +612,143 @@ class MainWindow(tk.Tk):
 _TAB_KEY = {}  # tab widget -> i18n key, filled in _build_tabs
 
 
-class _PairingServer:
-    """Loopback transport server for the Pair button (opt-in, foreground)."""
+class _HostTransport:
+    """Host-side transport, auto-started with the app (audit P0: one entry
+    point — the user never runs GUI and server separately).
 
-    def __init__(self, runtime: HostRuntime) -> None:
+    Owns the token store, issues one-time pairing codes, reports agent
+    sessions to the UI, and can be re-pointed at another host/port/TLS from
+    the network settings (remote binds require TLS; certificates are
+    generated automatically — no manual config)."""
+
+    def __init__(self, runtime: HostRuntime, on_session=None, *,
+                 host: str = "127.0.0.1", port: int = 8765,
+                 tls: bool = False) -> None:
         from threemonkey.transport.auth import TokenStore
-        from threemonkey.transport.server import TransportConfig, TransportServer
-        self._asyncio = asyncio
-        self._loop = asyncio.new_event_loop()
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        server = TransportServer(runtime, tokens=TokenStore(),
-                                 config=TransportConfig(port=0))
-        self._start_coro = server
+        self.runtime = runtime
+        self._on_session_cb = on_session
+        self._host = host
+        self._port = port
+        self._tls = tls
+        self.tokens = TokenStore()
         self.code = ""
         self.url = ""
+        self.error = ""
+        self.server = None
+        self._loop = None
+        self._thread = None
 
-    def _run(self) -> None:
-        asyncio.set_event_loop(self._loop)
-        server = self._start_coro
-        self._loop.run_until_complete(server.start())
-        self.code = server.pairing.issue()
-        self.url = f"ws://127.0.0.1:{server.port}"
-        self._loop.run_forever()
-
-    def start(self) -> None:
+    def start(self) -> bool:
+        self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
         deadline = time.time() + 5
-        while not self.code and time.time() < deadline:
+        while not (self.code or self.error) and time.time() < deadline:
             time.sleep(0.05)
+        return not self.error
+
+    def _make_server(self):
+        from threemonkey.transport.server import TransportConfig, TransportServer
+        cfg_kwargs = {}
+        if self._tls:
+            from threemonkey.transport.tls import ensure_app_cert
+            cert, key = ensure_app_cert(_app_data_dir(), host=self._host)
+            cfg_kwargs = {"certfile": str(cert), "keyfile": str(key)}
+        return TransportServer(
+            self.runtime, tokens=self.tokens,
+            config=TransportConfig(host=self._host, port=self._port,
+                                   **cfg_kwargs),
+            on_session=self._hook)
+
+    def _run(self) -> None:
+        try:
+            self._loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(self._loop)
+            server = self._make_server()
+            try:
+                self._loop.run_until_complete(server.start())
+            except OSError:
+                # fixed port busy (e.g. second instance): fall back to an
+                # ephemeral port instead of dying — zero-config wins
+                if self._port == 0:
+                    raise
+                self._port = 0
+                server = self._make_server()
+                self._loop.run_until_complete(server.start())
+            self.server = server
+            self.code = server.pairing.issue()
+            scheme = "wss" if self._tls else "ws"
+            self.url = f"{scheme}://{self._host}:{server.port}"
+            self._loop.run_forever()
+        except Exception as exc:
+            self.error = str(exc)
+
+    def _hook(self, session, info: dict) -> None:
+        if self._on_session_cb is not None:
+            try:
+                self._on_session_cb(info)
+            except Exception:
+                pass  # UI hook failures must never kill a session
+
+    def reissue_code(self) -> str:
+        if self.server is None:
+            return ""
+        code = self.server.pairing.issue()
+        self.code = code
+        return code
+
+    def apply_network(self, *, host: str, port: int, tls: bool) -> None:
+        """Stop, re-point and restart. Raises on invalid config (e.g. a
+        remote bind without TLS — validate_bind refuses it)."""
+        self.stop()
+        self._host, self._port, self._tls = host, port, tls
+        self.code = self.url = self.error = ""
+        self.server = None
+        if not self.start():
+            raise RuntimeError(self.error or "transport failed to start")
+
+    def mcp_json(self) -> str:
+        """Ready-to-paste client config for threemonkey.integrations.mcp_bridge."""
+        code = self.reissue_code() or self.code
+        return json.dumps({
+            "mcpServers": {
+                "3monkey_vision": {
+                    "command": "python",
+                    "args": ["-m", "threemonkey.integrations.mcp_bridge"],
+                    "env": {
+                        "THREEMONKEY_URL": self.url,
+                        "THREEMONKEY_PAIRING_CODE": code,
+                    },
+                }
+            }
+        }, ensure_ascii=False, indent=2)
 
     def stop(self) -> None:
+        loop, server = self._loop, self.server
+        if loop is None:
+            return
+
+        async def _shutdown():
+            if server is not None:
+                try:
+                    await server.stop()
+                except Exception:
+                    pass
+
         try:
-            self._loop.call_soon_threadsafe(self._loop.stop)
+            fut = asyncio.run_coroutine_threadsafe(_shutdown(), loop)
         except Exception:
-            pass
+            fut = None
+
+        def _halt(_f=None):
+            try:
+                loop.call_soon_threadsafe(loop.stop)
+            except Exception:
+                pass
+
+        if fut is not None:
+            fut.add_done_callback(_halt)  # close sockets before halting
+        else:
+            _halt()
 
 
 class _VideoLoop(threading.Thread):
