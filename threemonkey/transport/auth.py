@@ -227,5 +227,22 @@ class TokenStore:
         with self._lock:
             return len(self._tokens)
 
+    def list_tokens(self) -> list[dict]:
+        """UI-safe inventory for the host Agents panel (audit P0: authorized
+        agent management + access revocation). Never exposes raw tokens or
+        hashes — only token ids, scopes and liveness."""
+        now = self._clock()
+        with self._lock:
+            return [
+                {
+                    "token_id": r.token_id,
+                    "scopes": sorted(r.scopes),
+                    "expires_in_s": max(0, int(r.expires_at - now)),
+                    "revoked": r.revoked,
+                    "expired": now > r.expires_at,
+                }
+                for r in self._tokens.values()
+            ]
+
     def __repr__(self) -> str:  # never leaks tokens
         return f"<TokenStore tokens={self.count()}>"

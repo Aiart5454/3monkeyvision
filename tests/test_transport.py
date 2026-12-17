@@ -221,6 +221,38 @@ class TransportGateTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await wait_until(lambda: snapshots),
                         "no initial snapshot streamed")
 
+    async def test_on_session_hook_fires_with_safe_info(self):
+        """Audit P0 (host UI): the server must notify the host when an agent
+        session authenticates — with a payload that never carries secrets."""
+        seen: list = []
+        self.server._on_session = lambda s, info: seen.append(info)
+        code = self.server.pairing.issue()
+        client = HostClient(self.url, pairing_code=code)
+        await client.connect()
+        self.addAsyncCleanup(client.close)
+        self.assertTrue(await wait_until(lambda: seen), "on_session never fired")
+        info = seen[0]
+        self.assertTrue(info["paired_now"])
+        self.assertTrue(info["token_id"])
+        blob = json.dumps(info)
+        self.assertNotIn(code, blob)          # pairing code never in hook info
+        self.assertNotIn(client._token or "", blob)  # raw token never either
+
+    def test_list_tokens_is_ui_safe(self):
+        """Audit P0 (host UI): Agents panel inventory — ids/scopes/liveness
+        only; raw tokens and hashes must never appear."""
+        raw, _session = self.server.tokens.issue(
+            [Scope.OBSERVE.value], ttl_seconds=60)
+        listed = self.server.tokens.list_tokens()
+        self.assertEqual(len(listed), 1)
+        row = listed[0]
+        self.assertEqual(row["scopes"], [Scope.OBSERVE.value])
+        self.assertFalse(row["revoked"])
+        self.assertFalse(row["expired"])
+        self.assertGreater(row["expires_in_s"], 0)
+        blob = json.dumps(listed)
+        self.assertNotIn(raw, blob)
+
     async def test_pairing_attempt_bound_and_expiry(self):
         store = PairingStore(ttl_seconds=5.0, max_attempts=3)
         code = store.issue()

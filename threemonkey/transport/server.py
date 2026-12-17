@@ -22,7 +22,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
@@ -120,11 +120,13 @@ class TransportServer:
         tokens: Optional[TokenStore] = None,
         pairing: Optional[PairingStore] = None,
         config: Optional[TransportConfig] = None,
+        on_session: Optional[Callable[[Any, dict], None]] = None,
     ) -> None:
         self.runtime = runtime
         self.tokens = tokens or TokenStore()
         self.pairing = pairing or PairingStore()
         self.cfg = config or TransportConfig()
+        self._on_session = on_session  # host-UI hook: (session, info) after auth
         self._conns: dict[Any, _Conn] = {}
         self._server = None
         self._stream_tasks: list[asyncio.Task] = []
@@ -203,6 +205,18 @@ class TransportServer:
             await self._send(ws, conn, MessageType.AUTH, payload)
             if pairing_code is not None:
                 self.pairing.confirm(pairing_code)  # one-time use, now consumed
+            if self._on_session is not None:
+                # Host-UI hook (audit P0: first-connection awareness). Failures
+                # in the hook must never kill the session.
+                try:
+                    self._on_session(session, {
+                        "session_id": session.session_id,
+                        "token_id": session.token_id,
+                        "scopes": sorted(session.scopes),
+                        "paired_now": pairing_code is not None,
+                    })
+                except Exception:  # noqa: BLE001
+                    log.exception("on_session hook failed (session kept)")
 
             await self._push_snapshot(ws, conn)
             stream = [
