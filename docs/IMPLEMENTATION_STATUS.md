@@ -27,7 +27,7 @@
 | P0-2a | done | 7b34573 | tests/test_audit_fixes.py (25 регрессионных) + discover | 183 OK, skip=1; все 5 замечаний аудита закрыты (ниже) | — | P0-5: TLS-WSS транспорт |
 | P0-3 | todo | — | реальный verified click/type/drag на Windows | e2e на ноутбуке: задача 3mv_e2e result=1 (bat-имя), чинится | GUI-сессия ноутбука | перезапуск e2e после исправления |
 | P0-4 | todo | — | X11 adapter, затем Wayland portal | X11 e2e 9/9 PASS (адаптеры); portal не трогался | Wayland-сессия | Wayland portal smoke |
-| P0-5 | todo | — | transport/pairing/policy | — | — | после P0-2 |
+| P0-5 | done | 5619dfa | tests/test_transport.py (28 гейт-тестов) + discover | 211 OK, skip=1; auth/pairing/replay/scope/lease/TLS/rate/size — все отказы закрыты кодами 4400/4401/4429; TLS: cafile или pin, ws только loopback | e2e поверх реальной GUI-сессии — вместе с P0-3 | P0-6: MCP-плагин поверх transport client |
 | P0-6 | todo | — | MCP bridge + E2E с текстовым агентом | — | — | после P0-5 |
 
 ## Аудит Host Runtime 17.12.2026 — исправления (перед P0-5/P0-6)
@@ -78,6 +78,38 @@
 `Event.make(data={...})` вложенно прятал payload (верификация по scene_id
 не видела событий) — payload теперь плоский; `Bounds.center()/to_tuple()`
 не существовали — заменены на явный расчёт.
+
+## P0-5 — TLS-WSS транспорт (17.12.2026, commit 5619dfa)
+
+Модуль `threemonkey/transport/`: `auth.py` (pairing-коды: одноразовые,
+TTL 5 мин, лимит попыток, confirm-consumes; сессионные токены: 256 бит,
+хешированное хранение, ревокация), `server.py`, `client.py`.
+
+Гарантии (spec §10/§17), каждая закрыта тестом:
+- первый фрейм обязан быть AUTH; иначе close 4401 (+фрейм причины отказа);
+- replay по message_id и по sequence, чужая session_id — close 4400;
+- rate limit — 4429; oversized — 1009; версия протокола ≠ 0.2 — 4400;
+- plain ws:// только loopback (и сервер, и клиент отказывают на другом);
+- wss:// требует якорь доверия: cafile или cert-pin; pin-only — явная
+  проверка после handshake, никогда тихого отключения верификации;
+- control-lease эксклюзивен: вторая сессия не крадёт, получает честный
+  `lease_unavailable`; lease освобождается при disconnect;
+- observe-сессия не может инъектить (`scope_denied`), но STOP доступен
+  любой аутентифицированной сессии (kill switch);
+- секреты (коды, токены) не попадают ни в логи, ни в repr.
+
+Попутно исправлены два бага, найденные гейтом:
+1. `submit()` в executor'е отбрасывал уже готовый результат команды при
+   гонке со stop-флагом (STOP возвращал CANCELLED вместо SUCCEEDED) —
+   добавлен ограниченный grace-дрейн результата (250 мс).
+2. push-циклы сервера (`_event_loop`/`_state_loop`) не выходили при
+   закрытом соединении, если им было что-то слать нечего — тихая
+   connection зависала в `wait_closed()`; добавлена проверка живости.
+   Также пустой буфер событий больше не флажит resync-флуд.
+
+Контракт протокола: 0.1 → 0.2 (AUTH/ERROR), `Command.to_dict/from_dict`
+с `deadline_ms` и `idempotency_key`; `test_protocol` расширен (спека:
+расширение контракта — только с тестом).
 
 ## Факты окружения
 
