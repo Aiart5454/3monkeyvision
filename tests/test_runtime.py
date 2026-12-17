@@ -228,6 +228,46 @@ class ControlTests(unittest.TestCase):
         with self.assertRaises(Exception):
             runtime.policy.acquire("agent2")
 
+    def test_full_lifecycle_start_pause_stop_and_no_inprocess_resurrection(self):
+        """Audit P0-5: Start → Pause → Resume → Stop as one gate. After an
+        emergency stop a new control session must require re-authorization:
+        the policy stays dead AND the runtime cannot be restarted in the
+        same process (fresh host session = fresh consent)."""
+        capture = MockCapture([frame()])
+        motor = MockMotor()
+        runtime = self._runtime(capture=capture, motor=motor,
+                                indicator=FakeIndicator())
+        # Start
+        runtime.start()
+        self.assertTrue(wait_for(lambda: runtime.snapshot().elements))
+        self.assertEqual(runtime.status, HostStatus.OBSERVING)
+        # Authorize -> CONTROLLED
+        runtime.policy.acquire("agent1")
+        self.assertEqual(runtime.status, HostStatus.CONTROLLED)
+        # Pause blocks control, Resume restores the live lease
+        runtime.pause()
+        self.assertEqual(runtime.status, HostStatus.PAUSED)
+        snap = runtime.snapshot()
+        el = snap.elements[0]
+        paused_res = runtime.submit(Command(
+            operation=Operation.CLICK,
+            target=CommandTarget(revision=snap.revision, element_id=el.id)))
+        self.assertEqual(paused_res.status, CommandStatus.FAILED)
+        self.assertIn("paused", paused_res.reason)
+        runtime.resume()
+        self.assertEqual(runtime.status, HostStatus.CONTROLLED)
+        # Emergency stop
+        latency = runtime.stop("emergency_stop")
+        self.assertLess(latency, runtime.cfg.safety.emergency_stop_target_ms,
+                        f"stop latency {latency} ms exceeds target")
+        self.assertEqual(runtime.status, HostStatus.STOPPED)
+        self.assertTrue(motor.released, "stop must release held input")
+        # Re-authorization required: old policy dead, no in-process restart
+        with self.assertRaises(Exception):
+            runtime.policy.acquire("agent2")
+        with self.assertRaises(Exception):
+            runtime.start()
+
 
 class AsyncOcrTests(unittest.TestCase):
     def test_ocr_labels_arrive_asynchronously(self):
