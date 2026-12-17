@@ -121,9 +121,10 @@ async def run(argv: list[str] | None = None) -> int:
                 break
             if runtime.status.name == "STOPPED":
                 break
-            await asyncio.wait_for(stopped.wait(), timeout=0.5)
-    except asyncio.TimeoutError:
-        pass
+            try:
+                await asyncio.wait_for(stopped.wait(), timeout=0.5)
+            except asyncio.TimeoutError:
+                continue  # poll tick — the host must stay up, not exit
     finally:
         await server.stop()
         runtime.stop()
