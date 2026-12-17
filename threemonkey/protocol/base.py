@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
-PROTOCOL_VERSION = "0.1"
+PROTOCOL_VERSION = "0.2"  # 0.2: AUTH/ERROR envelope types (P0-5 transport)
 
 _ENVELOPE_KEYS = frozenset(
     {"version", "type", "message_id", "device_id", "session_id", "timestamp", "sequence", "payload"}
@@ -25,6 +25,8 @@ class MessageType(str, Enum):
     EVENT = "event"
     HEARTBEAT = "heartbeat"
     RESYNC = "resync"
+    AUTH = "auth"      # handshake: pairing code or session token (client->server first frame)
+    ERROR = "error"    # non-fatal rejection (scope, invalid command, backpressure)
 
 
 @dataclass(frozen=True)

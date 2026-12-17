@@ -81,6 +81,65 @@ class Command:
     verify: VerifySpec | None = None
     idempotency_key: str = ""
 
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "operation": self.operation.value,
+            "target": None if self.target is None else {
+                "element_id": self.target.element_id,
+                "x": self.target.x,
+                "y": self.target.y,
+                "display_id": self.target.display_id,
+                "revision": self.target.revision,
+            },
+            "arguments": dict(self.arguments),
+            "deadline_ms": self.deadline_ms,
+            "verify": None if self.verify is None else {"condition": self.verify.condition},
+            "idempotency_key": self.idempotency_key,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> "Command":
+        if not isinstance(raw, dict):
+            raise ProtocolError("command must be a JSON object")
+        try:
+            operation = Operation(raw["operation"])
+        except KeyError:
+            raise ProtocolError("command missing 'operation'") from None
+        except ValueError:
+            raise ProtocolError(f"unknown operation: {raw['operation']!r}") from None
+        target_raw = raw.get("target")
+        target = None
+        if target_raw is not None:
+            if not isinstance(target_raw, dict):
+                raise ProtocolError("command target must be an object")
+            try:
+                target = CommandTarget(
+                    revision=int(target_raw.get("revision", 0)),
+                    element_id=target_raw.get("element_id"),
+                    x=target_raw.get("x"),
+                    y=target_raw.get("y"),
+                    display_id=target_raw.get("display_id"),
+                )
+            except (TypeError, ValueError) as exc:
+                raise ProtocolError(f"invalid command target: {exc}") from exc
+        verify_raw = raw.get("verify")
+        verify = None
+        if verify_raw is not None:
+            if not isinstance(verify_raw, dict) or "condition" not in verify_raw:
+                raise ProtocolError("verify must be an object with 'condition'")
+            verify = VerifySpec(condition=str(verify_raw["condition"]))
+        arguments = raw.get("arguments") or {}
+        if not isinstance(arguments, dict):
+            raise ProtocolError("command arguments must be an object")
+        return cls(
+            operation=operation,
+            target=target,
+            arguments=dict(arguments),
+            deadline_ms=int(raw.get("deadline_ms", 3000)),
+            verify=verify,
+            idempotency_key=str(raw.get("idempotency_key", "")),
+        )
+
     def __post_init__(self) -> None:
         if not isinstance(self.operation, Operation):
             raise ProtocolError(f"unknown operation: {self.operation!r}")

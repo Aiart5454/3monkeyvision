@@ -51,7 +51,11 @@ class EnvelopeTests(unittest.TestCase):
             Envelope.new(MessageType.HEARTBEAT, device_id="d", session_id="s", sequence=-1)
 
     def test_all_types_exist(self):
-        self.assertEqual(len(MessageType), 7)
+        # P0-5 extended the contract with AUTH and ERROR (7 -> 9).
+        self.assertEqual(len(MessageType), 9)
+        for name in ("COMMAND", "COMMAND_RESULT", "STATE_SNAPSHOT", "EVENT",
+                     "RESYNC", "HEARTBEAT", "AUTH", "ERROR"):
+            self.assertTrue(hasattr(MessageType, name), name)
 
 
 class ElementTests(unittest.TestCase):

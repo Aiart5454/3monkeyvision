@@ -288,6 +288,15 @@ class MotorExecutor:
                 return item.result_q.get_nowait()
             except queue.Empty:
                 if self._stopped.is_set():
+                    # Stop halts input now, but a result the worker already
+                    # produced must not be dropped: bounded grace drain before
+                    # reporting cancelled_by_stop (owner audit §2).
+                    grace = time.monotonic() + 0.25
+                    while time.monotonic() < grace:
+                        try:
+                            return item.result_q.get_nowait()
+                        except queue.Empty:
+                            time.sleep(0.005)
                     item.cancel.set()
                     return CommandResult(cid, CommandStatus.CANCELLED, "cancelled_by_stop")
                 if self._clock() > item.deadline_at:

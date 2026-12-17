@@ -304,6 +304,11 @@ class HostRuntime:
     def events_since(self, sequence: int) -> dict:
         return self._buffer.since(sequence)
 
+    @property
+    def event_sequence(self) -> int:
+        """Last event sequence in the buffer (transport resume anchor)."""
+        return self._buffer.sequence
+
     def _events_since_seq(self, sequence: int) -> list:
         """Event list for the motor executor's verification (owner audit §3)."""
         try:
