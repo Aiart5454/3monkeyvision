@@ -82,7 +82,7 @@ class Display:
 
 _ELEMENT_KEYS = {
     "id", "role", "label", "bounds", "display_id",
-    "enabled", "visible", "focused", "confidence", "source",
+    "enabled", "visible", "focused", "confidence", "source", "uncertain",
 }
 
 
@@ -98,6 +98,7 @@ class Element:
     focused: bool = False
     confidence: float = 1.0
     source: str = "unknown"  # accessibility | ocr | vision | mock
+    uncertain: bool = False  # partial overlap / stale — not an action target
 
     def __post_init__(self) -> None:
         if not self.id:
@@ -119,6 +120,7 @@ class Element:
             "focused": self.focused,
             "confidence": self.confidence,
             "source": self.source,
+            "uncertain": self.uncertain,
         }
 
     @classmethod
@@ -146,6 +148,7 @@ class Element:
             focused=bool(raw.get("focused", False)),
             confidence=float(raw.get("confidence", 1.0)),
             source=str(raw.get("source", "unknown")),
+            uncertain=bool(raw.get("uncertain", False)),
         )
 
 

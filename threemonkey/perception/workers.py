@@ -30,6 +30,37 @@ class OcrJob:
     content_hash: str
     region: tuple[int, int, int, int]  # x, y, w, h in physical pixels
     image: Any  # owned immutable crop; never mutated across threads
+    scene_id: str = ""  # element the job targets (runtime scene association)
+
+
+class CoalescingQueue:
+    """Bounded job queue with drop-oldest overflow (MASTER_SPEC_v2 §6:
+    OCR queue size 2). Same thread contract as LatestQueue: put() must run
+    on the event-loop thread (native threads publish via
+    loop.call_soon_threadsafe(queue.put, item))."""
+
+    def __init__(self, capacity: int = 2) -> None:
+        if capacity < 1:
+            raise ValueError("queue capacity must be >= 1")
+        self._q: asyncio.Queue = asyncio.Queue(maxsize=capacity)
+
+    def put(self, item: Any) -> None:
+        if self._q.full():
+            try:
+                self._q.get_nowait()
+                self._q.task_done()
+            except asyncio.QueueEmpty:  # pragma: no cover - race guard
+                pass
+        self._q.put_nowait(item)
+
+    async def get(self) -> Any:
+        return await self._q.get()
+
+    def done(self) -> None:
+        self._q.task_done()
+
+    def qsize(self) -> int:
+        return self._q.qsize()
 
 
 class RecognizeBackend(Protocol):
@@ -66,7 +97,8 @@ class LatestQueue:
         return self._q.qsize()
 
 
-async def ocr_worker(queue: LatestQueue, backend: RecognizeBackend,
+async def ocr_worker(queue: "LatestQueue | CoalescingQueue",
+                     backend: RecognizeBackend,
                      publish: Callable[[OcrJob, Any], Awaitable[None]],
                      is_current: Callable[[OcrJob], bool],
                      *, timing: dict | None = None) -> None:
@@ -95,7 +127,7 @@ async def ocr_worker(queue: LatestQueue, backend: RecognizeBackend,
             queue.done()
 
 
-async def shutdown_worker(task: asyncio.Task, queue: LatestQueue,
+async def shutdown_worker(task, queue: "LatestQueue | CoalescingQueue",
                           timeout: float = 2.0) -> None:
     """Bounded shutdown: sentinel first, cancel only if the worker is stuck
     (e.g. a blocking backend that ignores cancellation)."""
