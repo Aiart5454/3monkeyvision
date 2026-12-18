@@ -58,6 +58,8 @@ TEXT = {
         "copy": "Копировать", "close_btn": "Закрыть",
         "transport_none": "транспорт не запущен",
         "no_agents": "нет авторизованных агентов",
+        "first_conn": "Первое подключение агента",
+        "first_conn_ask": "Разрешить этому агенту доступ к рабочему столу?",
     },
     "en": {
         "title": "3monkey_vision",
@@ -89,6 +91,8 @@ TEXT = {
         "copy": "Copy", "close_btn": "Close",
         "transport_none": "transport not running",
         "no_agents": "no authorized agents",
+        "first_conn": "First agent connection",
+        "first_conn_ask": "Allow this agent to access the desktop?",
     },
 }
 
@@ -390,6 +394,32 @@ class MainWindow(tk.Tk):
             f"{time.strftime('%H:%M:%S')}  session {info.get('session_id', '')[:8]}…"
             f" token {info.get('token_id', '')[:8]}…{mark}")
         del self._agent_log[:-100]
+        if info.get("paired_now"):
+            # First connection after pairing — ask the owner (TЗ: подтверждение
+            # первого подключения). Scheduled on the Tk thread: this hook runs
+            # on the transport thread.
+            try:
+                self.after(0, lambda i=dict(info): self._confirm_first_connection(i))
+            except Exception:
+                pass
+
+    def _confirm_first_connection(self, info: dict) -> None:
+        """Modal allow/deny for the first connection; deny = revoke the token."""
+        from tkinter import messagebox
+        scopes = ", ".join(info.get("scopes", []) or [])
+        allow = messagebox.askyesno(
+            self.t("title"),
+            f"{self.t('first_conn')}\n\n"
+            f"session: {str(info.get('session_id', ''))[:12]}…\n"
+            f"scopes: {scopes}\n\n{self.t('first_conn_ask')}",
+            parent=self)
+        if allow:
+            self._agent_log.append(f"{time.strftime('%H:%M:%S')}  first connection confirmed")
+        else:
+            tp = self._transport
+            if tp is not None and tp.server is not None:
+                tp.server.tokens.revoke_token_id(info.get("token_id"))
+            self._agent_log.append(f"{time.strftime('%H:%M:%S')}  first connection DENIED")
 
     def _render_agents(self) -> None:
         tp = self._transport

@@ -161,5 +161,29 @@ class MainWindowGateTests(unittest.TestCase):
         self.assertTrue(win._transport.url.startswith("ws://127.0.0.1:"))
 
 
+    def test_first_connection_confirmation_deny_revokes_token(self):
+        """TZ: подтверждение первого подключения — deny отзывает токен."""
+        win = self._window()
+        tp = win._transport
+        deadline = time.time() + 6
+        while tp.server is None and time.time() < deadline:
+            win.update()
+            time.sleep(0.05)
+        self.assertIsNotNone(tp.server)
+        from threemonkey.transport.auth import Scope
+        raw, session = tp.server.tokens.issue([Scope.OBSERVE.value], ttl_seconds=120)
+        import tkinter.messagebox as mb
+        orig = mb.askyesno
+        mb.askyesno = lambda *a, **k: False
+        try:
+            win._confirm_first_connection({
+                "session_id": session.session_id,
+                "token_id": session.token_id,
+                "scopes": list(session.scopes)})
+        finally:
+            mb.askyesno = orig
+        listed = {r["token_id"]: r for r in tp.server.tokens.list_tokens()}
+        self.assertTrue(listed[session.token_id]["revoked"])
+
 if __name__ == "__main__":
     unittest.main()
