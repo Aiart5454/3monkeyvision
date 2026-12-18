@@ -37,8 +37,23 @@ class KEYBDINPUT(ctypes.Structure):
     ]
 
 
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", wintypes.LONG),
+        ("dy", wintypes.LONG),
+        ("mouseData", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_void_p),
+    ]
+
+
 class _KBU(ctypes.Union):
-    _fields_ = [("ki", KEYBDINPUT)]
+    # The union MUST include the largest INPUT member (MOUSEINPUT):
+    # SendInput validates cbSize against native sizeof(INPUT), and a
+    # keyboard-only union is 8 bytes short on x64 -> every call is
+    # rejected with ERROR_INVALID_PARAMETER (87).
+    _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT)]
 
 
 class KBDINPUT_INPUT(ctypes.Structure):
@@ -46,20 +61,45 @@ class KBDINPUT_INPUT(ctypes.Structure):
 
 
 def send_ctrl_alt_esc() -> None:
-    """Inject a real Ctrl+Alt+Esc chord through SendInput."""
-    user32 = ctypes.windll.user32
+    """Inject a real Ctrl+Alt+Esc chord through SendInput.
+
+    Diagnostics: a harmless tap first isolates 'keyboard injection blocked
+    in this session' from 'the chord itself is rejected'; GetLastError on
+    failure; one retry after a short pause.
+    """
+    user32 = getattr(ctypes, "windll").user32  # Windows-only script
+    kernel32 = getattr(ctypes, "windll").kernel32
     user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(KBDINPUT_INPUT), ctypes.c_int]
     events = [
         (VK_CONTROL, 0), (VK_MENU, 0), (VK_ESCAPE, 0),
         (VK_ESCAPE, KEYEVENTF_KEYUP), (VK_MENU, KEYEVENTF_KEYUP),
         (VK_CONTROL, KEYEVENTF_KEYUP),
     ]
-    for vk, flags in events:
+
+    def inject(vk, flags):
         inp = KBDINPUT_INPUT(type=1)  # INPUT_KEYBOARD
         inp.u.ki = KEYBDINPUT(wVk=vk, wScan=0, dwFlags=flags, time=0, dwExtraInfo=None)
-        sent = user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(KBDINPUT_INPUT))
+        return user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(KBDINPUT_INPUT))
+
+    # harmless probe key (F15 does nothing on a plain desktop)
+    probe = inject(0x7E, 0)
+    inject(0x7E, KEYEVENTF_KEYUP)
+    if probe != 1:
+        err = kernel32.GetLastError()
+        print(f"DIAG probe-key SendInput failed ({probe}/1) lasterr={err}", flush=True)
+    for vk, flags in events:
+        sent = inject(vk, flags)
         if sent != 1:
-            raise RuntimeError(f"SendInput keyboard failed ({sent}/1)")
+            err = kernel32.GetLastError()
+            print(f"DIAG chord SendInput vk={vk} flags={flags} sent={sent} lasterr={err}",
+                  flush=True)
+            time.sleep(0.3)
+            sent = inject(vk, flags)
+            if sent != 1:
+                err = kernel32.GetLastError()
+                raise RuntimeError(
+                    f"SendInput keyboard failed ({sent}/1) lasterr={err} "
+                    f"probe={probe} vk={hex(vk)} flags={flags}")
 
 
 def indicator_pixels(frame) -> int:
