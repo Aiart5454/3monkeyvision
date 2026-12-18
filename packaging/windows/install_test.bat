@@ -4,10 +4,10 @@ cd /d %USERPROFILE%\3mv\p1
 set APPDIR=%LOCALAPPDATA%\Programs\3monkey_vision
 
 echo === SIZE ===
-dir dist\3monkey-vision-setup-0.1.0.exe | findstr /i "3monkey"
+dir dist\3monkey_vision-win-x64-setup.exe | findstr /i "3monkey"
 
 echo === INSTALL ===
-dist\3monkey-vision-setup-0.1.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
+dist\3monkey_vision-win-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
 ping -n 6 127.0.0.1 >nul
 if exist "%APPDIR%\3monkey_vision.exe" (echo INSTALL_OK) else (echo INSTALL_FAIL & exit /b 1)
 

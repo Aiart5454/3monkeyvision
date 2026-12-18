@@ -18,7 +18,7 @@ PyInstaller не кросс-собирается: exe делается толь�
 py -3.12 -m venv .venv-build
 .\.venv-build\Scripts\pip install -e ".[app,perception]" pyinstaller
 .\.venv-build\Scripts\pyinstaller packaging\windows\host.spec
-iscc packaging\windows\windows.iss   # → dist\3monkey-vision-setup.exe
+iscc packaging\windows\windows.iss   # → dist\3monkey_vision-win-x64-setup.exe
 ```
 
 ## Лицензии весов (спека §252)

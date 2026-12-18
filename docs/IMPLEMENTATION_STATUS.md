@@ -227,3 +227,25 @@ mock-хост → motor.click; без единого кадра около LLM.
   На 17.12.2026 ~13:20 на ноутбуке никто не залогинен интерактивно (quser
   пуст) — реальный e2e P0-3 заблокирован до входа пользователя.
 - Локальная машина разработки: EVO-X2, headless; X11 e2e на :99.
+
+## 19.12.2026 — финальная интеграция по ТЗ (P0-пакет)
+
+- Артефакты переименованы под ТЗ:
+  `dist/3monkey_vision-linux-amd64.deb` (142 320 902 байт,
+  sha256 089c005ed9e53602dbf62a22551f95715254932f4c23caa4bbe3ce70ea50b670) и
+  `dist/3monkey_vision-win-x64-setup.exe` (109 961 118 байт,
+  sha256 ab63b6b01c2080fe4daf480244458a7b88d0bb691bbae7f305984093ba6859f0).
+  Скрипты (`windows.iss`, `build_chain.bat`, `install_test.bat`,
+  `build-deb.sh`) переименованы соответственно.
+- Linux: deb пересобран (`packaging/ubuntu/build-deb.sh`, Python 3.14, amd64):
+  `dpkg -i` OK → `3monkey-vision --headless --mock --port 0` (DISPLAY=:99)
+  печатает баннер с pairing-кодом → `dpkg -r 3monkey-vision` без остатков.
+- Windows: `build_chain.bat` (task `3mv_build`) пересобран на EliteBook:
+  PyInstaller host (GUI+host) + bridge, ISCC setup, SHA256 — зелёный.
+  `install_test.bat`: INSTALL_OK → запуск установленного exe (mock, pairing
+  в stdout) → UNINSTALL_OK.
+- Найден и исправлен баг `build_chain.bat`: smoke запускал exe без
+  `--stop-file`, процесс оставался жить и блокировал удаление (uninstall
+  зависал). Теперь `--stop-file stop.txt` + проверка `SMOKE_ALIVE=0`.
+- Фикс lease (`070851f`) в артефактах: оба инсталлятора собраны уже с ним.
+- Тесты: `.venv/bin/python -m unittest discover -s tests` → 266 OK (skipped=2).

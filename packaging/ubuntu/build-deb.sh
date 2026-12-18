@@ -133,7 +133,7 @@ EOF
 
 # --- build + checksum -------------------------------------------------------
 mkdir -p "$OUT"
-DEB="$OUT/3monkey-vision_${VERSION}_${ARCH}.deb"
+DEB="$OUT/3monkey_vision-linux-${ARCH}.deb"
 dpkg-deb --build --root-owner-group "$STAGE" "$DEB"
-( cd "$OUT" && sha256sum "$(basename "$DEB")" > "3monkey-vision_${VERSION}_SHA256SUMS" )
+( cd "$OUT" && sha256sum "$(basename "$DEB")" > "3monkey_vision-linux-${ARCH}.deb.sha256" )
 echo "built: $DEB (python $PYVER, $ARCH)"
