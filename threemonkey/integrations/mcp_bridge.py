@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import dataclasses
 import json
 import logging
 import os
@@ -81,6 +82,7 @@ class Bridge:
         client.on_snapshot = self._on_snapshot
         client.on_event = self._events.append
         self._subscriptions: dict[str, dict] = {}
+        self._rev_pinned = False
 
     def _on_snapshot(self, snap: StateSnapshot) -> None:
         self._snapshot = snap
@@ -165,6 +167,9 @@ class Bridge:
         freshest observed revision is used and the host still rejects anything
         stale at execution time.
         """
+        # Caller pinned an explicit revision -> no auto-refresh retry in _run
+        # (a stale pinned revision must fail, per the no-stale-control test).
+        self._rev_pinned = revision is not None
         if element_id:
             snap = self._snapshot
             el = self._find_element(element_id)
@@ -195,25 +200,67 @@ class Bridge:
                         "refusing to act on a different control")
         return None
 
-    async def _run(self, command: Command) -> dict:
+    async def _send(self, command: Command):
+        """One raw send. Returns (CommandResult | None, error_dict | None)."""
         try:
-            result = await self.client.send_command(command)
+            return await self.client.send_command(command), None
         except ClientError as exc:
             reason = str(exc)
             if "scope_denied" in reason:
-                return _err(ERR_SCOPE_DENIED, reason)
+                return None, _err(ERR_SCOPE_DENIED, reason)
             if "lease_unavailable" in reason:
-                return _err(ERR_LEASE, reason)
+                return None, _err(ERR_LEASE, reason)
             if "authentication denied" in reason:
-                return _err(ERR_AUTH_DENIED, reason)
+                return None, _err(ERR_AUTH_DENIED, reason)
             if "timeout" in reason:
-                return _err(ERR_TIMEOUT, reason)
+                return None, _err(ERR_TIMEOUT, reason)
             if "not connected" in reason or "connection_closed" in reason:
-                return _err(ERR_NOT_CONNECTED, reason)
-            return _err(ERR_TRANSPORT, reason)
+                return None, _err(ERR_NOT_CONNECTED, reason)
+            return None, _err(ERR_TRANSPORT, reason)
         except WebSocketException as exc:
             # socket died mid-flight (close frames race with sends)
-            return _err(ERR_NOT_CONNECTED, f"connection closed: {exc}")
+            return None, _err(ERR_NOT_CONNECTED, f"connection closed: {exc}")
+
+    async def _refresh_command(self, command: Command) -> Optional[Command]:
+        """Wait for a newer snapshot (<=1.5 s) and bump the target revision.
+
+        Element targets must still exist in the new snapshot; coordinate
+        targets keep their point. Returns None when a refresh is impossible.
+        """
+        target = command.target
+        if target is None:
+            return None
+        old_rev = target.revision
+        deadline = time.monotonic() + 1.5
+        snap = self._snapshot
+        while (snap is None or snap.revision <= old_rev) and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+            snap = self._snapshot
+        if snap is None or snap.revision <= old_rev:
+            return None
+        if target.element_id is not None:
+            if snap.elements_by_id().get(target.element_id) is None:
+                return None
+        return dataclasses.replace(
+            command, target=dataclasses.replace(target, revision=snap.revision))
+
+    async def _run(self, command: Command) -> dict:
+        result, err = await self._send(command)
+        # "No stale control": a newer observation tick invalidates the target
+        # revision.  Refresh from the newest snapshot and retry (bounded).
+        for _ in range(0 if self._rev_pinned else 3):
+            if err is not None or result is None:
+                break
+            reason = result.reason or ""
+            if result.status is not CommandStatus.FAILED or "refresh_required" not in reason:
+                break
+            refreshed = await self._refresh_command(command)
+            if refreshed is None:
+                break
+            command = refreshed
+            result, err = await self._send(command)
+        if err is not None:
+            return err
         payload = {
             "command_id": result.command_id,
             "status": result.status.value,
@@ -778,6 +825,12 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     async def _run() -> None:
         await client.connect()
+        # The host pushes its first state snapshot right after the handshake;
+        # give it a moment so the first tool call (observe/click/move) already
+        # sees displays and elements instead of racing the snapshot.
+        deadline = time.monotonic() + 3.0
+        while bridge.snapshot is None and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
         try:
             mcp = build_mcp_server(bridge)
             await mcp.run_stdio_async()
