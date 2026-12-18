@@ -216,6 +216,57 @@ class BridgeGateTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(res["ok"])
         self.assertEqual(res["error"]["code"], mcp_bridge.ERR_INVALID_TARGET)
 
+    async def test_extended_tools_find_move_drag_scroll_clicks(self):
+        bridge = await self.connect_bridge()
+        el = bridge.snapshot.elements[0]
+        res = bridge.find(label_contains="", limit=5)
+        self.assertTrue(res["ok"], res)
+        self.assertGreaterEqual(res["total"], 1)
+        self.assertTrue({"id", "label", "x", "y"} <= set(res["elements"][0]))
+        r = await bridge.move(element_id=el.id, verify="window_changed")
+        self.assertTrue(r["ok"], r)
+        r = await bridge.drag(x2=10, y2=10, element_id=el.id, verify="window_changed")
+        self.assertTrue(r["ok"], r)
+        r = await bridge.scroll(delta=3, element_id=el.id, verify="window_changed")
+        self.assertTrue(r["ok"], r)
+        r = await bridge.right_click(element_id=el.id, verify="window_changed")
+        self.assertTrue(r["ok"], r)
+        r = await bridge.double_click(element_id=el.id, verify="window_changed")
+        self.assertTrue(r["ok"], r)
+        kinds = [c[0] for c in self.motor.calls]
+        self.assertIn("move", kinds)
+        self.assertIn("drag", kinds)
+        self.assertIn("scroll", kinds)
+        # right_click = 1 click(button=right); double_click = 2 clicks in ONE command
+        self.assertEqual(kinds.count("click"), 3)
+        rights = [c for c in self.motor.calls if c[0] == "click" and c[-1] == "right"]
+        self.assertEqual(len(rights), 1)
+
+    async def test_wait_until_subscribe_watch_verify_sequence(self):
+        bridge = await self.connect_bridge()
+        el = bridge.snapshot.elements[0]
+        r = await bridge.wait_until(timeout_ms=300, label_contains="no-such-label-xyz")
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["error"]["code"], "timeout")
+        r = await bridge.wait_until(label_contains="", role=el.role, timeout_ms=2000)
+        self.assertTrue(r["ok"], r)
+        sub = bridge.subscribe(event_type="element_changed")
+        self.assertTrue(sub["ok"], sub)
+        sid = sub["subscription_id"]
+        self.assertTrue(bridge.poll_events(limit=10, subscription_id=sid)["ok"])
+        self.assertFalse(bridge.poll_events(limit=10, subscription_id="nope")["ok"])
+        self.assertTrue(bridge.unsubscribe(sid)["ok"])
+        r = await bridge.verify(element_id=el.id, condition="target_appeared")
+        self.assertTrue(r["ok"], r)
+        seq = await bridge.execute_sequence([
+            {"operation": "type_text", "text": "hi", "verify": "window_changed"},
+            {"operation": "hotkey", "keys": ["enter"], "verify": "window_changed"},
+        ])
+        self.assertTrue(seq["ok"], seq)
+        self.assertEqual(seq["completed"], 2)
+        bad = await bridge.execute_sequence([{"operation": "nope"}])
+        self.assertFalse(bad["ok"])
+
     async def test_get_state_and_poll_events(self):
         bridge = await self.connect_bridge()
         state = bridge.get_state()
@@ -235,7 +286,10 @@ class BridgeGateTests(unittest.IsolatedAsyncioTestCase):
         tools = {t.name for t in await mcp.list_tools()}
         self.assertEqual(tools, {
             "observe", "get_state", "poll_events", "click", "type_text",
-            "hotkey", "stop", "pause", "resume"})
+            "hotkey", "stop", "pause", "resume",
+            "find", "move", "drag", "scroll", "right_click", "double_click",
+            "wait_until", "watch", "subscribe", "unsubscribe", "verify",
+            "execute_sequence"})
         # every registered tool has a typed schema
         for t in await mcp.list_tools():
             self.assertIsInstance(t.inputSchema, dict)

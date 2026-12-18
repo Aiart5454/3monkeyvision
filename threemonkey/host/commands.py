@@ -445,7 +445,9 @@ class MotorExecutor:
                 check_alive: Callable[[], None]) -> None:
         if op is Operation.CLICK:
             button = str(command.arguments.get("button", "left"))
-            self._backend.click(resolved.display_id, resolved.x, resolved.y, button)
+            clicks = int(command.arguments.get("clicks", 1) or 1)
+            for _ in range(max(1, min(3, clicks))):
+                self._backend.click(resolved.display_id, resolved.x, resolved.y, button)
         elif op is Operation.MOVE:
             self._backend.move_to(resolved.display_id, resolved.x, resolved.y)
         elif op is Operation.DRAG:

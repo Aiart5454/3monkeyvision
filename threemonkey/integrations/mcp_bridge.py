@@ -21,9 +21,11 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import json
 import logging
 import os
 import sys
+import time
 from typing import Optional
 from websockets.exceptions import WebSocketException
 
@@ -60,6 +62,15 @@ def _ok(result: dict) -> dict:
     return {"ok": True, **result}
 
 
+def _element_dict(e: Element) -> dict:
+    return {"id": e.id, "role": e.role, "label": e.label,
+            "x": e.bounds.x, "y": e.bounds.y,
+            "width": e.bounds.width, "height": e.bounds.height,
+            "confidence": e.confidence, "source": e.source,
+            "uncertain": e.uncertain, "enabled": e.enabled,
+            "visible": e.visible}
+
+
 class Bridge:
     """Authenticated session + local caches. One bridge = one host."""
 
@@ -69,6 +80,7 @@ class Bridge:
         self._events: collections.deque = collections.deque(maxlen=EVENT_BUFFER)
         client.on_snapshot = self._on_snapshot
         client.on_event = self._events.append
+        self._subscriptions: dict[str, dict] = {}
 
     def _on_snapshot(self, snap: StateSnapshot) -> None:
         self._snapshot = snap
@@ -125,9 +137,16 @@ class Bridge:
             "queued_events": len(self._events),
         })
 
-    def poll_events(self, limit: int = 50) -> dict:
+    def poll_events(self, limit: int = 50, subscription_id: str = "") -> dict:
         limit = max(1, min(int(limit), EVENT_BUFFER))
+        sub = None
+        if subscription_id:
+            sub = self._subscriptions.get(subscription_id)
+            if sub is None:
+                return _err(ERR_INVALID_TARGET, f"unknown subscription {subscription_id!r}")
         batch = [self._events.popleft() for _ in range(min(limit, len(self._events)))]
+        if sub is not None:
+            batch = [ev for ev in batch if self._event_matches(ev, sub)]
         return _ok({"events": batch, "remaining": len(self._events)})
 
     # -- commands -----------------------------------------------------------------
@@ -287,6 +306,246 @@ class Bridge:
     async def resume(self) -> dict:
         return await self._simple(Operation.RESUME)
 
+    # -- P1: extended surface (find / move / drag / scroll / ..., sequence) -------
+
+    @staticmethod
+    def _event_matches(ev: dict, flt: dict) -> bool:
+        if flt.get("event_type") and str(ev.get("event", "")) != flt["event_type"]:
+            return False
+        needle = (flt.get("label_contains") or "").lower()
+        if needle and needle not in json.dumps(ev, ensure_ascii=False).lower():
+            return False
+        return True
+
+    def find(self, label_contains: str = "", role: str = "",
+             display_id: str = "", exact: bool = False,
+             limit: int = 20) -> dict:
+        """Find elements in the latest snapshot (substring or exact label match)."""
+        snap = self._snapshot
+        if snap is None:
+            return _err(ERR_NOT_CONNECTED, "no state snapshot yet; is the host observing?")
+        limit = max(1, min(int(limit), MAX_ELEMENTS_PER_CALL))
+        needle = label_contains.lower()
+        matches = []
+        for e in snap.elements:
+            if role and e.role != role:
+                continue
+            if display_id and (e.display_id or "") != display_id:
+                continue
+            lab = (e.label or "").lower()
+            if needle:
+                if exact and lab != needle:
+                    continue
+                if not exact and needle not in lab:
+                    continue
+            matches.append(e)
+        return _ok({"revision": snap.revision, "total": len(matches),
+                    "elements": [_element_dict(e) for e in matches[:limit]]})
+
+    async def move(self, element_id: str = "", x: Optional[int] = None,
+                   y: Optional[int] = None, revision: Optional[int] = None,
+                   expected_label: str = "", deadline_ms: int = 3000,
+                   verify: str = "") -> dict:
+        mismatch = self._check_label(element_id, expected_label)
+        if mismatch:
+            return mismatch
+        target, err = self._target(element_id, x, y, revision)
+        if err:
+            return err
+        from ..protocol.commands import CommandTarget
+        command = Command(operation=Operation.MOVE, target=CommandTarget(**target),
+                          deadline_ms=int(deadline_ms),
+                          verify=VerifySpec(verify) if verify else None)
+        return await self._run(command)
+
+    async def drag(self, x2: int, y2: int, element_id: str = "",
+                   x: Optional[int] = None, y: Optional[int] = None,
+                   revision: Optional[int] = None, expected_label: str = "",
+                   deadline_ms: int = 5000, verify: str = "") -> dict:
+        mismatch = self._check_label(element_id, expected_label)
+        if mismatch:
+            return mismatch
+        target, err = self._target(element_id, x, y, revision)
+        if err:
+            return err
+        from ..protocol.commands import CommandTarget
+        command = Command(operation=Operation.DRAG, target=CommandTarget(**target),
+                          arguments={"x2": int(x2), "y2": int(y2)},
+                          deadline_ms=int(deadline_ms),
+                          verify=VerifySpec(verify) if verify else None)
+        return await self._run(command)
+
+    async def scroll(self, delta: int, element_id: str = "",
+                     x: Optional[int] = None, y: Optional[int] = None,
+                     revision: Optional[int] = None, expected_label: str = "",
+                     deadline_ms: int = 3000, verify: str = "") -> dict:
+        if not isinstance(delta, int) or delta == 0:
+            return _err(ERR_INVALID_TARGET, "delta must be a non-zero int")
+        mismatch = self._check_label(element_id, expected_label)
+        if mismatch:
+            return mismatch
+        target, err = self._target(element_id, x, y, revision)
+        if err:
+            return err
+        from ..protocol.commands import CommandTarget
+        command = Command(operation=Operation.SCROLL, target=CommandTarget(**target),
+                          arguments={"delta": int(delta)},
+                          deadline_ms=int(deadline_ms),
+                          verify=VerifySpec(verify) if verify else None)
+        return await self._run(command)
+
+    async def right_click(self, element_id: str = "", x: Optional[int] = None,
+                          y: Optional[int] = None, revision: Optional[int] = None,
+                          expected_label: str = "", deadline_ms: int = 3000,
+                          verify: str = "") -> dict:
+        return await self.click(element_id=element_id, x=x, y=y, revision=revision,
+                                expected_label=expected_label, button="right",
+                                deadline_ms=deadline_ms, verify=verify)
+
+    async def double_click(self, element_id: str = "", x: Optional[int] = None,
+                           y: Optional[int] = None, revision: Optional[int] = None,
+                           expected_label: str = "", deadline_ms: int = 3000,
+                           verify: str = "") -> dict:
+        """Two clicks in ONE host command (clicks=2): the second press lands
+        right after the first, not after a full verification wait."""
+        mismatch = self._check_label(element_id, expected_label)
+        if mismatch:
+            return mismatch
+        target, err = self._target(element_id, x, y, revision)
+        if err:
+            return err
+        from ..protocol.commands import CommandTarget
+        command = Command(operation=Operation.CLICK, target=CommandTarget(**target),
+                          arguments={"button": "left", "clicks": 2},
+                          deadline_ms=int(deadline_ms),
+                          verify=VerifySpec(verify) if verify else None)
+        return await self._run(command)
+
+    async def wait_until(self, label_contains: str = "", role: str = "",
+                         display_id: str = "", absent: bool = False,
+                         timeout_ms: int = 5000) -> dict:
+        """Poll the snapshot until a matching element appears (or disappears
+        with absent=True) or the timeout expires."""
+        deadline = time.monotonic() + max(100, int(timeout_ms)) / 1000.0
+        while True:
+            snap = self._snapshot
+            hit = None
+            if snap is not None:
+                for e in snap.elements:
+                    if role and e.role != role:
+                        continue
+                    if display_id and (e.display_id or "") != display_id:
+                        continue
+                    if label_contains and label_contains.lower() not in (e.label or "").lower():
+                        continue
+                    hit = e
+                    break
+            present = hit is not None
+            if present != bool(absent):
+                return _ok({"matched": present,
+                            "revision": snap.revision if snap is not None else None,
+                            "element": _element_dict(hit) if present else None})
+            if time.monotonic() >= deadline:
+                return {"ok": False, "error": {"code": "timeout",
+                        "message": f"wait_until: condition not met within {timeout_ms} ms"}}
+            await asyncio.sleep(0.2)
+
+    async def watch(self, event_type: str = "", label_contains: str = "",
+                    timeout_ms: int = 5000) -> dict:
+        """Wait for a matching host event (event_type / substring of the
+        event JSON) and consume it from the event buffer."""
+        deadline = time.monotonic() + max(100, int(timeout_ms)) / 1000.0
+        flt = {"event_type": event_type, "label_contains": label_contains}
+        while True:
+            for i, ev in enumerate(list(self._events)):
+                if self._event_matches(ev, flt):
+                    try:
+                        del self._events[i]
+                    except Exception:
+                        pass
+                    return _ok({"event": ev})
+            if time.monotonic() >= deadline:
+                return {"ok": False, "error": {"code": "timeout",
+                        "message": f"watch: no matching event within {timeout_ms} ms"}}
+            await asyncio.sleep(0.15)
+
+    def subscribe(self, event_type: str = "", label_contains: str = "",
+                  max_notifications: int = 50, ttl_s: float = 300.0) -> dict:
+        """Register an event subscription: poll_events(subscription_id=...)
+        then returns only events matching this filter (bounded local rule)."""
+        if len(self._subscriptions) >= 16:
+            return _err(ERR_INVALID_TARGET, "too many subscriptions (max 16)")
+        sid = f"sub_{len(self._subscriptions) + 1}_{int(time.time() * 1000) % 100000}"
+        self._subscriptions[sid] = {
+            "event_type": event_type, "label_contains": label_contains,
+            "max_notifications": int(max_notifications),
+            "expires_at": time.monotonic() + float(ttl_s),
+        }
+        return _ok({"subscription_id": sid, "event_type": event_type,
+                    "label_contains": label_contains, "ttl_s": ttl_s})
+
+    def unsubscribe(self, subscription_id: str) -> dict:
+        if subscription_id not in self._subscriptions:
+            return _err(ERR_INVALID_TARGET, f"unknown subscription {subscription_id!r}")
+        del self._subscriptions[subscription_id]
+        return _ok({"removed": True})
+
+    async def verify(self, element_id: str = "", x: Optional[int] = None,
+                     y: Optional[int] = None, revision: Optional[int] = None,
+                     expected_text: str = "", condition: str = "",
+                     deadline_ms: int = 3000) -> dict:
+        """Verification-only command: no input is injected; the host checks the
+        condition (default expected_text when expected_text is given)."""
+        target, err = self._target(element_id, x, y, revision)
+        if err:
+            return err
+        from ..protocol.commands import CommandTarget
+        args: dict = {}
+        if expected_text:
+            args["expected_text"] = expected_text
+        cond = condition or ("expected_text" if expected_text else "target_related")
+        command = Command(operation=Operation.VERIFY, target=CommandTarget(**target),
+                          arguments=args, deadline_ms=int(deadline_ms),
+                          verify=VerifySpec(condition=cond))
+        return await self._run(command)
+
+    async def execute_sequence(self, steps: list[dict]) -> dict:
+        """Run a bounded sequence (<= 16) of bridge operations in order,
+        stopping at the first failure."""
+        from ..protocol.commands import MAX_SEQUENCE_STEPS
+        if not isinstance(steps, list) or not steps:
+            return _err(ERR_INVALID_TARGET, "steps must be a non-empty list")
+        if len(steps) > MAX_SEQUENCE_STEPS:
+            return _err(ERR_INVALID_TARGET, f"sequence exceeds {MAX_SEQUENCE_STEPS} steps")
+        handlers = {
+            "click": self.click, "double_click": self.double_click,
+            "right_click": self.right_click, "move": self.move,
+            "drag": self.drag, "scroll": self.scroll,
+            "type_text": self.type_text, "hotkey": self.hotkey,
+            "wait_until": self.wait_until, "watch": self.watch,
+            "verify": self.verify, "pause": self.pause, "resume": self.resume,
+        }
+        results = []
+        for i, step in enumerate(steps):
+            if not isinstance(step, dict) or "operation" not in step:
+                return _err(ERR_INVALID_TARGET, f"step {i}: missing 'operation'")
+            op = str(step["operation"])
+            fn = handlers.get(op)
+            if fn is None:
+                return _err(ERR_INVALID_TARGET, f"step {i}: unsupported operation {op!r}")
+            args = {k: v for k, v in step.items() if k != "operation"}
+            try:
+                r = await fn(**args)
+            except TypeError as exc:
+                return _err(ERR_INVALID_TARGET, f"step {i}: bad arguments: {exc}")
+            results.append({"index": i, "operation": op, "ok": bool(r.get("ok")), "result": r})
+            if not r.get("ok"):
+                return {"ok": False,
+                        "error": r.get("error", {"code": ERR_COMMAND_FAILED,
+                                                 "message": "step failed"}),
+                        "failed_step": i, "results": results}
+        return _ok({"results": results, "completed": len(results)})
+
     async def close(self) -> None:
         await self.client.close()
 
@@ -371,6 +630,116 @@ def build_mcp_server(bridge: Bridge):
     async def resume() -> dict:
         """Resume input injection after pause."""
         return await bridge.resume()
+
+    @mcp.tool()
+    async def find(label_contains: str = "", role: str = "",
+                   display_id: str = "", exact: bool = False,
+                   limit: int = 20) -> dict:
+        """Find elements in the current snapshot (substring label match, or
+        exact=True). Returns up to limit elements with ids/bounds."""
+        return bridge.find(label_contains=label_contains, role=role,
+                           display_id=display_id, exact=exact, limit=limit)
+
+    @mcp.tool()
+    async def move(element_id: str = "", x: int | None = None,
+                   y: int | None = None, revision: int | None = None,
+                   expected_label: str = "", deadline_ms: int = 3000,
+                   verify: str = "") -> dict:
+        """Move the pointer to an element or coordinates (no click)."""
+        return await bridge.move(element_id=element_id, x=x, y=y,
+                                 revision=revision, expected_label=expected_label,
+                                 deadline_ms=deadline_ms, verify=verify)
+
+    @mcp.tool()
+    async def drag(x2: int, y2: int, element_id: str = "",
+                   x: int | None = None, y: int | None = None,
+                   revision: int | None = None, expected_label: str = "",
+                   deadline_ms: int = 5000, verify: str = "") -> dict:
+        """Press and drag from an element/point to (x2, y2)."""
+        return await bridge.drag(x2=x2, y2=y2, element_id=element_id, x=x, y=y,
+                                 revision=revision, expected_label=expected_label,
+                                 deadline_ms=deadline_ms, verify=verify)
+
+    @mcp.tool()
+    async def scroll(delta: int, element_id: str = "",
+                     x: int | None = None, y: int | None = None,
+                     revision: int | None = None, expected_label: str = "",
+                     deadline_ms: int = 3000, verify: str = "") -> dict:
+        """Scroll the wheel at an element/point: delta in steps (positive up)."""
+        return await bridge.scroll(delta=delta, element_id=element_id, x=x, y=y,
+                                   revision=revision, expected_label=expected_label,
+                                   deadline_ms=deadline_ms, verify=verify)
+
+    @mcp.tool()
+    async def right_click(element_id: str = "", x: int | None = None,
+                          y: int | None = None, revision: int | None = None,
+                          expected_label: str = "", deadline_ms: int = 3000,
+                          verify: str = "") -> dict:
+        """Right-button click on an element or coordinates."""
+        return await bridge.right_click(element_id=element_id, x=x, y=y,
+                                        revision=revision,
+                                        expected_label=expected_label,
+                                        deadline_ms=deadline_ms, verify=verify)
+
+    @mcp.tool()
+    async def double_click(element_id: str = "", x: int | None = None,
+                           y: int | None = None, revision: int | None = None,
+                           expected_label: str = "", deadline_ms: int = 3000,
+                           verify: str = "") -> dict:
+        """Double-click on an element or coordinates."""
+        return await bridge.double_click(element_id=element_id, x=x, y=y,
+                                         revision=revision,
+                                         expected_label=expected_label,
+                                         deadline_ms=deadline_ms, verify=verify)
+
+    @mcp.tool()
+    async def wait_until(label_contains: str = "", role: str = "",
+                         display_id: str = "", absent: bool = False,
+                         timeout_ms: int = 5000) -> dict:
+        """Block until an element matching the filter appears in the state
+        (absent=True: until it disappears) or the timeout expires."""
+        return await bridge.wait_until(label_contains=label_contains, role=role,
+                                       display_id=display_id, absent=absent,
+                                       timeout_ms=timeout_ms)
+
+    @mcp.tool()
+    async def watch(event_type: str = "", label_contains: str = "",
+                    timeout_ms: int = 5000) -> dict:
+        """Block until a host event (e.g. element_changed, text_changed,
+        window_opened) matching the optional filter arrives."""
+        return await bridge.watch(event_type=event_type, label_contains=label_contains,
+                                  timeout_ms=timeout_ms)
+
+    @mcp.tool()
+    async def subscribe(event_type: str = "", label_contains: str = "",
+                        max_notifications: int = 50, ttl_s: float = 300.0) -> dict:
+        """Register an event subscription; poll_events(subscription_id=...)
+        then returns only matching events."""
+        return bridge.subscribe(event_type=event_type, label_contains=label_contains,
+                                max_notifications=max_notifications, ttl_s=ttl_s)
+
+    @mcp.tool()
+    async def unsubscribe(subscription_id: str) -> dict:
+        """Drop an event subscription."""
+        return bridge.unsubscribe(subscription_id=subscription_id)
+
+    @mcp.tool()
+    async def verify(element_id: str = "", x: int | None = None,
+                     y: int | None = None, revision: int | None = None,
+                     expected_text: str = "", condition: str = "",
+                     deadline_ms: int = 3000) -> dict:
+        """Verify state on the host without injecting input: expected_text
+        substring, target_appeared, target_disappeared, ..."""
+        return await bridge.verify(element_id=element_id, x=x, y=y,
+                                   revision=revision, expected_text=expected_text,
+                                   condition=condition, deadline_ms=deadline_ms)
+
+    @mcp.tool()
+    async def execute_sequence(steps: list[dict]) -> dict:
+        """Run a bounded (<=16) sequence of operations in order, stopping on
+        the first failure. Each step: {"operation": "click"|"type_text"|"hotkey"
+        |"move"|..., ...its args}."""
+        return await bridge.execute_sequence(steps=steps)
 
     return mcp
 
