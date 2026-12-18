@@ -73,11 +73,15 @@ class ControlPolicy:
         lease_seconds: float = 60.0,
         indicator=None,
         stop_file=None,
+        gate=None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if lease_seconds <= 0:
             raise ValueError("lease_seconds must be > 0")
-        self._gate = ConsentGate(indicator=indicator, stop_file=stop_file)
+        # gate=: share the ONE ConsentGate the pointer/motor already hold —
+        # a lease granted on another instance is invisible to gate.check().
+        self._gate = (gate if gate is not None
+                      else ConsentGate(indicator=indicator, stop_file=stop_file))
         self._lease_seconds = float(lease_seconds)
         self._clock = clock
         self._lock = threading.Lock()

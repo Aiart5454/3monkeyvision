@@ -14,6 +14,10 @@ def main() -> int:
     argv = sys.argv[1:]
     if "--headless" in argv or "--mock" in argv:
         from threemonkey.app import main as headless_main
+        # app.main parses sys.argv itself; drop the --headless marker so its
+        # argparse only sees flags it knows (--mock/--port/--stop-file).
+        # Without this, `--headless --port N` dies with exit 2 (unrecognized).
+        sys.argv = [sys.argv[0]] + [a for a in argv if a != "--headless"]
         return headless_main()
     from desktop.main_window import main as gui_main
     return gui_main()

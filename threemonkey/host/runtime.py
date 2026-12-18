@@ -54,6 +54,7 @@ class HostRuntime:
         ocr_backend=None,             # OCRBackend protocol or StubOcrBackend
         indicator=None,               # visible-indicator requirement
         stop_file=None,
+        gate=None,                    # shared ConsentGate (policy+pointer+motor)
         event_buffer: EventBuffer | None = None,
         grounding: GroundingService | None = None,  # None = lightweight mode
     ) -> None:
@@ -71,6 +72,7 @@ class HostRuntime:
             lease_seconds=self.cfg.lease_seconds,
             indicator=indicator,
             stop_file=stop_file,
+            gate=gate,
         )
         self._scene_lock = threading.Lock()
         self._geometry_epoch = 1

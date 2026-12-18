@@ -93,6 +93,19 @@ class ControlPolicyTests(unittest.TestCase):
             os.unlink(stop_file)
 
 
+    def test_shared_gate_sees_the_lease_authorized_by_the_policy(self):
+        # build_runtime passes ONE ConsentGate to pointer, motor and policy:
+        # a lease granted on a different gate instance is invisible to
+        # gate.check() (the real host then answers lease_unavailable).
+        from threemonkey.io.base import ConsentGate
+        gate = ConsentGate(indicator=FakeIndicator())
+        policy = ControlPolicy(lease_seconds=60, gate=gate)
+        policy.acquire("agent1")
+        self.assertTrue(gate.lease_active)
+        gate.check()  # what pointer/motor call before every injection
+        policy.release()
+        self.assertFalse(gate.lease_active)
+
 class TargetResolverTests(unittest.TestCase):
     def setUp(self):
         self.view = make_view(revision=3, elements=[make_element()])

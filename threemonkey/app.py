@@ -53,12 +53,18 @@ def build_runtime(mock: bool, stop_file: Path | None):
         return runtime, [], "mock (scripted frames, recording motor)"
 
     from .io import factory
+    from .io.indicator import Indicator
     from .perception.ocr import make_backend
-    capture, pointer, gate, hotkey = factory.make_stack(stop_file=stop_file)
+    # One indicator + ONE ConsentGate shared by policy, pointer and motor:
+    # the lease must be granted on the same gate the pointer checks.
+    ind = Indicator()
+    ind.start()
+    capture, pointer, gate, hotkey = factory.make_stack(
+        stop_file=stop_file, indicator=ind)
 
     def cleanup() -> None:
         for fn in (hotkey and hotkey.stop, gate.stop,
-                   pointer.close, capture.close):
+                   pointer.close, capture.close, ind.close):
             try:
                 if fn is not None:
                     fn()
@@ -86,8 +92,8 @@ def build_runtime(mock: bool, stop_file: Path | None):
             control_note = ("; THREEMONKEY_CONTROL=1 ignored on "
                             f"{sys.platform}: control lane is Windows-only")
 
-    runtime = HostRuntime(cfg, capture=capture, motor=motor, indicator=gate,
-                          ocr_backend=ocr_backend)
+    runtime = HostRuntime(cfg, capture=capture, motor=motor, indicator=ind,
+                          gate=gate, ocr_backend=ocr_backend)
     note = ("real capture; observing only" if motor is None
             else "real capture; control lane active") + control_note + ocr_note
     return runtime, [cleanup], note
