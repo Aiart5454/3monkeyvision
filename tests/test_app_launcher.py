@@ -168,3 +168,35 @@ class AppLauncherGateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class NoConsoleBannerTests(unittest.TestCase):
+    """Windowed build: sys.stdout is None or a broken handle — _say must
+    not raise (OSError EINVAL in the installed exe crashed the host)."""
+
+    def test_say_without_stdout_is_silent(self):
+        import sys
+        from threemonkey import app as app_mod
+        old = sys.stdout
+        sys.stdout = None
+        try:
+            app_mod._say("3monkey_vision host")
+        finally:
+            sys.stdout = old
+
+    def test_say_with_broken_stdout_does_not_raise(self):
+        import sys
+        from threemonkey import app as app_mod
+
+        class Broken:
+            def write(self, *_a):
+                raise OSError(22, "Invalid argument")
+            def flush(self):
+                raise OSError(22, "Invalid argument")
+
+        old = sys.stdout
+        sys.stdout = Broken()
+        try:
+            app_mod._say("pairing")
+        finally:
+            sys.stdout = old
+

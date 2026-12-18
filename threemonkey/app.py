@@ -34,6 +34,23 @@ def _demo_frame():
     return img
 
 
+def _say(line: str) -> None:
+    """Write one banner line to stdout when there is one.
+
+    A windowed PyInstaller build (console=False) has no usable stdout:
+    sys.stdout is None or carries an invalid handle -> OSError EINVAL on
+    flush(). The host must not die because the banner cannot be printed.
+    """
+    stream = getattr(sys, "stdout", None)
+    if stream is None:
+        return
+    try:
+        stream.write(line + "\n")
+        stream.flush()
+    except Exception:
+        pass
+
+
 def build_runtime(mock: bool, stop_file: Path | None):
     """Return (runtime, cleanup_calls, mode_note). Raises IoError on
     unsupported/headless/Wayland-only real hosts — with guidance, never
@@ -124,20 +141,19 @@ async def run(argv: list[str] | None = None) -> int:
     code = server.pairing.issue()
     url = f"ws://127.0.0.1:{server.port}"
 
-    print("3monkey_vision host")
-    print(f"  mode:      {mode_note}")
-    print(f"  transport: {url}")
-    print(f"  pairing code (one-time): {code}")
-    print("  MCP bridge credentials (env, never CLI):")
-    print(f"    THREEMONKEY_URL={url}")
-    print(f"    THREEMONKEY_PAIRING_CODE={code}")
-    print("  remote access: wss:// with certificate over LAN/Tailscale;")
-    print("    non-loopback binds without TLS are refused.")
+    _say("3monkey_vision host")
+    _say(f"  mode:      {mode_note}")
+    _say(f"  transport: {url}")
+    _say(f"  pairing code (one-time): {code}")
+    _say("  MCP bridge credentials (env, never CLI):")
+    _say(f"    THREEMONKEY_URL={url}")
+    _say(f"    THREEMONKEY_PAIRING_CODE={code}")
+    _say("  remote access: wss:// with certificate over LAN/Tailscale;")
+    _say("    non-loopback binds without TLS are refused.")
     if not args.mock and os.environ.get("THREEMONKEY_CONTROL") != "1":
-        print("  NOTE: observing only; set THREEMONKEY_CONTROL=1 to enable"
-              " the control lane (Windows).")
-    print("  Ctrl+C stops the host.")
-    sys.stdout.flush()
+        _say("  NOTE: observing only; set THREEMONKEY_CONTROL=1 to enable"
+             " the control lane (Windows).")
+    _say("  Ctrl+C stops the host.")
 
     runtime.start()
     stopped = asyncio.Event()
@@ -171,7 +187,13 @@ def main() -> int:
     except KeyboardInterrupt:
         return 0
     except Exception as exc:  # IoError guidance etc. — clear text, no traceback
-        print(f"error: {exc}", file=sys.stderr)
+        stream = getattr(sys, "stderr", None)
+        try:
+            if stream is not None:
+                stream.write(f"error: {exc}\n")
+                stream.flush()
+        except Exception:
+            pass
         return 2
 
 
