@@ -231,10 +231,13 @@ mock-хост → motor.click; без единого кадра около LLM.
 ## 19.12.2026 — финальная интеграция по ТЗ (P0-пакет)
 
 - Артефакты переименованы под ТЗ:
-  `dist/3monkey_vision-linux-amd64.deb` (142 320 902 байт,
-  sha256 089c005ed9e53602dbf62a22551f95715254932f4c23caa4bbe3ce70ea50b670) и
-  `dist/3monkey_vision-win-x64-setup.exe` (109 961 118 байт,
-  sha256 ab63b6b01c2080fe4daf480244458a7b88d0bb691bbae7f305984093ba6859f0).
+  `dist/3monkey_vision-linux-amd64.deb` (142 319 842 байт,
+  sha256 c6aa9f69d659ffe9cb6122ccd07b0042b4d809e0873ac180a9e76d46d233dc6b) и
+  `dist/3monkey_vision-win-x64-setup.exe` (109 976 590 байт,
+  sha256 ff36ee3b52a50ac302da023628762462235f9d89f1bc4d00ce80a8fcef6fdfda).
+  Артефакты пересобраны после 025651e (first-connection confirmation):
+  build_chain на ноутбуке — SMOKE_ALIVE=0, CHAIN_DONE; install_test — INSTALL_OK →
+  запуск установленного exe → UNINSTALL_OK; deb на gmk — dpkg -i/-r OK.
   Скрипты (`windows.iss`, `build_chain.bat`, `install_test.bat`,
   `build-deb.sh`) переименованы соответственно.
 - Linux: deb пересобран (`packaging/ubuntu/build-deb.sh`, Python 3.14, amd64):
