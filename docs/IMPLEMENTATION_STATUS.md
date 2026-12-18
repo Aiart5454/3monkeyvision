@@ -252,3 +252,35 @@ mock-хост → motor.click; без единого кадра около LLM.
   зависал). Теперь `--stop-file stop.txt` + проверка `SMOKE_ALIVE=0`.
 - Фикс lease (`070851f`) в артефактах: оба инсталлятора собраны уже с ним.
 - Тесты: `.venv/bin/python -m unittest discover -s tests` → 266 OK (skipped=2).
+
+## 19.12.2026 — P1 MCP-расширение и сквозной e2e (в работе)
+
+- **P1 MCP (`fb402fb`)**: мост отдаёт 21 инструмент — добавлены `find`, `move`,
+  `drag`, `scroll`, `right_click`, `double_click`, `wait_until`, `watch`,
+  `subscribe`/`unsubscribe`, `verify`, `execute_sequence`.
+  `double_click` — один command хоста с `arguments.clicks=2` (CLICK в
+  `MotorExecutor` учитывает `clicks`). Тесты: 271 OK (skipped=2).
+- **`a59de15`** — фикс windowed-сборки: `console=False` exe в `--headless`
+  падал `OSError: [Errno 22] Invalid argument` на `sys.stdout.flush()`/print;
+  баннер переведён на `_say()` (пишет, только если stdout есть), ошибка в
+  `main()` — аналогично. +2 теста (no-console).
+- **`92f25cc`** — мост: ждёт первый snapshot после connect (≤3 с), иначе первые
+  `observe`/`click`/`move` падали `no state snapshot yet`; повтор команды при
+  `stale_target: refresh_required` — только если `revision` не передан явно
+  (закреплённый устаревший revision по-прежнему отклоняется тестом).
+- **E2E Windows** (установленный `3monkey_vision.exe` + внешний MCP-клиент
+  через мост; ноутбук EliteBook, ночь 19.12):
+  - get_state/observe (vision-элементы + OCR-подписи) — PASS;
+  - открытие Блокнота (hotkey win → win+r → notepad; также schtasks) — PASS;
+  - ввод текста: поле «Выполнить» — «abcdefghij» введено верно; смешанный
+    ввод RU/EN в Блокнот при одновременной печати пользователя в том же окне
+    дал «Привет,3333…» — требует чистой повторной проверки (баг или
+    конкуренция ввода — неясно);
+  - сохранение файла: Ctrl+Shift+S → «Сохранить как» → путь → Enter →
+    `C:\Users\Public\e2e_3mv.txt` (227 Б) создан, содержимое прочитано с хоста —
+    PASS. Замечание: Ctrl+S в новом Блокноте Win11 диалог не открыл;
+  - осталось: drag/scroll/double_click/right_click в сценарии, аварийная
+    остановка, потеря соединения, отзыв доступа, переподключение.
+- Для отладки e2e использовался скриншот через интерактивную задачу
+  (`3mv_shot` → `shot.ps1`): GDI-скриншот DPI-unaware процесса режется до
+  1536×864 — нужен `SetProcessDPIAware()` перед `Screen.Bounds`.
