@@ -5,14 +5,17 @@
 Foreground only: starts no background service, never autostarts, and the
 transport refuses non-loopback binds without TLS (spec §10). In --mock
 mode the whole chain runs on scripted frames + a recording motor; in real
-mode the host observes through the platform capture adapter — the control
-lane ships with the P0-3 verified pointer wiring and stays off until then
-(never ship an unverified injection path in an installer).
+mode the host observes through the platform capture adapter. The control
+lane (P0-2) is opt-in via THREEMONKEY_CONTROL=1 on Windows: it wires
+WindowsMotorBackend (SendInput) over the factory's guarded pointer +
+consent gate; without the flag (or off Windows) the host stays
+observing-only — never ship an unverified injection path in an installer.
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import signal
 import sys
 from pathlib import Path
@@ -68,11 +71,25 @@ def build_runtime(mock: bool, stop_file: Path | None):
     ocr_note = ("; OCR: rapidocr" if ocr_backend is not None
                 else "; OCR UNAVAILABLE — change detection only")
 
-    # Control lane intentionally absent: P0-3 verified wiring pending.
-    runtime = HostRuntime(cfg, capture=capture, motor=None, indicator=gate,
+    # P0-2 control lane: opt-in via THREEMONKEY_CONTROL=1. On Windows the
+    # motor backend wraps the factory's guarded pointer + consent gate;
+    # lease/kill policy stays in the gate (base.ConsentGate), not here.
+    motor = None
+    control_note = ""
+    if os.environ.get("THREEMONKEY_CONTROL") == "1":
+        if sys.platform == "win32":
+            from .io.windows_motor import WindowsMotorBackend
+            motor = WindowsMotorBackend(pointer, gate)
+            control_note = ("; control lane: WindowsMotorBackend (SendInput,"
+                            " lease-gated via THREEMONKEY_CONTROL=1)")
+        else:
+            control_note = ("; THREEMONKEY_CONTROL=1 ignored on "
+                            f"{sys.platform}: control lane is Windows-only")
+
+    runtime = HostRuntime(cfg, capture=capture, motor=motor, indicator=gate,
                           ocr_backend=ocr_backend)
-    note = ("real capture; observing only — the control lane ships with "
-            "the P0-3 verified pointer wiring" + ocr_note)
+    note = ("real capture; observing only" if motor is None
+            else "real capture; control lane active") + control_note + ocr_note
     return runtime, [cleanup], note
 
 
@@ -110,8 +127,9 @@ async def run(argv: list[str] | None = None) -> int:
     print(f"    THREEMONKEY_PAIRING_CODE={code}")
     print("  remote access: wss:// with certificate over LAN/Tailscale;")
     print("    non-loopback binds without TLS are refused.")
-    if not args.mock:
-        print("  NOTE: observing only; control lane pending P0-3 verification.")
+    if not args.mock and os.environ.get("THREEMONKEY_CONTROL") != "1":
+        print("  NOTE: observing only; set THREEMONKEY_CONTROL=1 to enable"
+              " the control lane (Windows).")
     print("  Ctrl+C stops the host.")
     sys.stdout.flush()
 
