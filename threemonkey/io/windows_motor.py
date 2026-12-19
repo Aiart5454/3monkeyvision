@@ -31,8 +31,10 @@ protocol signature but has no meaning for keyboard/wheel injection.
 from __future__ import annotations
 
 import ctypes
+import os
 import string
 import sys
+import time
 from ctypes import wintypes
 
 from .base import IoError
@@ -207,6 +209,12 @@ class WindowsMotorBackend:
 
     def type_text(self, display_id: str, text: str) -> None:
         self._gate.check()
+        # Pace the Unicode injection: a tight SendInput loop gets events
+        # dropped or garbled by the Windows input pipeline (keyboard hooks,
+        # Filter Keys, queue timing) -- lost keyups turn into auto-repeat
+        # floods. Measured on the test laptop: 0 ms -> corrupted, 50 ms ->
+        # byte-exact. Override with THREEMONKEY_TYPE_DELAY_MS.
+        delay = float(os.environ.get("THREEMONKEY_TYPE_DELAY_MS", "50")) / 1000.0
         for ch in text:
             # UTF-16 code units: BMP chars -> one send, astral chars ->
             # a surrogate pair -> two sends (Windows reassembles them).
@@ -214,7 +222,9 @@ class WindowsMotorBackend:
             for i in range(0, len(raw), 2):
                 scan = raw[i] | (raw[i + 1] << 8)
                 self._key(0, scan, KEYEVENTF_UNICODE)
+                time.sleep(delay)
                 self._key(0, scan, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)
+                time.sleep(delay)
 
     def hotkey(self, display_id: str, keys: list[str]) -> None:
         self._gate.check()

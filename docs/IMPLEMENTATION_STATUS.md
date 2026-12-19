@@ -17,7 +17,7 @@
 | 5 | Жизненный цикл Start/Pause/Stop + повторное разрешение | done | 36f1e30 | новый гейт: Start→Pause→Resume→Stop; после аварийной остановки политика мертва и in-process перезапуск запрещён (новая сессия = новое разрешение) | — |
 | 6 | Единая точка входа GUI+сервер | done | 845cd9f, 74012d6 | транспорт стартует автоматически с приложением; Agents-вкладка: список токенов, отзыв доступа, журнал подключений (on_session), готовый MCP JSON; сетевые настройки host/port/TLS с автогенерацией сертификата (tls.py, 5 тестов); 8 гейт-тестов main_window, suite 245 OK | — |
 | 7 | Установщики Zero Configuration | done | ce4ede1, 28e5606 (release v0.1.0) | .deb self-contained: venv со всеми зависимостями + vendored eslav PP-OCRv5 model (Apache-2.0, sha256 08705d67…) — install/remove протестированы на этой машине: headless-вход, OCR «Test 123» без скачивания, GUI-окно 980x680 на :99, чистое удаление. Windows 18.12: build_chain зелёный на ноутбуке (task 3mv_build, sleep-keeper от Modern Standby): PyInstaller host+bridge OK, smoke — host стартует с guidance-баннером (mock, pairing code, TLS-заметка), bridge без THREEMONKEY_URL даёт понятную строку; ISCC setup 105 MB, SHA256 83c9b76652c17ca6ab43de10602fbd4a674912cc3b7252da5bd29b3d195611f0 | проверка установщика на чистой системе |
-| 8 | Реальное сквозное тестирование Win11+Ubuntu | partial | (e2e) | Linux-часть зелёная: scripts/e2e_mcp_linux.py — установленный .deb → host → транспорт → MCP-мост → MCP-клиент: 9 инструментов, observe/get_state/poll_events/pause/resume OK (E2E_OK); click в mock-режиме пропускается (статичные кадры → 0 элементов, by design). Windows-часть 18.12: scripts/e2e_io_windows.py — 10/10 PASS на EliteBook (displays/capture/cursor/lease/indicator 6514px/move/click/real Ctrl+Alt+Esc kill-switch/post-kill refusal); root cause.previous провала — ctypes INPUT union без MOUSEINPUT (cbSize 32≠40, err 87), исправлено b8084fc. 19.12: живой E2E через MCP-мост на ноутбуке (c7d013a, 6353be9) — observe+OCR, хоткеи Win/Esc со сменой сцены, правый клик, дабл-клик, drag/scroll, stop 0.0 ms, детект обрыва ~3 с, переподключение | чистая повторная проверка смешанного RU/EN ввода в Блокнот (19.12 ночь: возможен конфликт с параллельным вводом пользователя) |
+| 8 | Реальное сквозное тестирование Win11+Ubuntu | partial | (e2e) | Linux-часть зелёная: scripts/e2e_mcp_linux.py — установленный .deb → host → транспорт → MCP-мост → MCP-клиент: 9 инструментов, observe/get_state/poll_events/pause/resume OK (E2E_OK); click в mock-режиме пропускается (статичные кадры → 0 элементов, by design). Windows-часть 18.12: scripts/e2e_io_windows.py — 10/10 PASS на EliteBook (displays/capture/cursor/lease/indicator 6514px/move/click/real Ctrl+Alt+Esc kill-switch/post-kill refusal); root cause.previous провала — ctypes INPUT union без MOUSEINPUT (cbSize 32≠40, err 87), исправлено b8084fc. 19.12: живой E2E через MCP-мост на ноутбуке (c7d013a, 6353be9) — observe+OCR, хоткеи Win/Esc со сменой сцены, правый клик, дабл-клик, drag/scroll, stop 0.0 ms, детект обрыва ~3 с, переподключение | чистая повторная проверка RU/EN ввода в Блокнот — ЗАКРЫТА 19.12: root cause (дропы SendInput при плотной серии + автоповтор от потерянных keyup) и фикс (пейсинг 50 мс/символ) найдены; 3/3 байт-в-байт PERFECT |
 | 9 | P1: расширение MCP (find/move/drag/scroll/…) | done | fb402fb | 21 инструментов (find/move/drag/scroll/right_click/double_click/wait_until/watch/subscribe/unsubscribe/verify/execute_sequence); suite 271 OK; живой E2E на ноутбуке 19.12 (c7d013a, 6353be9): все операции, аварийная остановка, детект обрыва ~3 с, переподключение | — | — |
 | 10 | P1: whisper.cpp транскрибация | pending | — | не задерживает основной релиз | после P0-8 |
 
@@ -273,9 +273,14 @@ mock-хост → motor.click; без единого кадра около LLM.
   - get_state/observe (vision-элементы + OCR-подписи) — PASS;
   - открытие Блокнота (hotkey win → win+r → notepad; также schtasks) — PASS;
   - ввод текста: поле «Выполнить» — «abcdefghij» введено верно; смешанный
-    ввод RU/EN в Блокнот при одновременной печати пользователя в том же окне
-    дал «Привет,3333…» — требует чистой повторной проверки (баг или
-    конкуренция ввода — неясно);
+    ввод RU/EN в Блокнот 19.12: «Привет,3333…» — root cause найден и
+    исправлен 19.12 (вечер): плотная серия SendInput UNICODE-событий
+    дропается input-пайплайном Windows (хуки клавиатуры — на ноуте работает
+    RealVNC winvnc.exe; Filter Keys включены, Flags=126): потерянный keyup
+    превращается в автоповтор («3333», «йййй», «999999»). Фикс: пейсинг 50 мс
+    на символ в type_text (THREEMONKEY_TYPE_DELAY_MS). Проверка: 64-символьная
+    смешанная RU/EN строка → Блокнот → сохранение → чтение с хоста → сравнение
+    байт в байт — 3/3 PERFECT (включая прогон на чистом коде репозитория);
   - сохранение файла: Ctrl+Shift+S → «Сохранить как» → путь → Enter →
     `C:\Users\Public\e2e_3mv.txt` (227 Б) создан, содержимое прочитано с хоста —
     PASS. Замечание: Ctrl+S в новом Блокноте Win11 диалог не открыл;
