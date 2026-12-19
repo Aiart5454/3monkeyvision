@@ -300,3 +300,29 @@ mock-хост → motor.click; без единого кадра около LLM.
   извлечённый с хоста в том же шаге (переменная, без литерала в команде).
 - Побочный факт: `schtasks /end` не убивает дочерний python хоста; добивать
   по PID из netstat. Pairing-код одноразовый (confirm-consumes) и живёт 5 мин.
+
+## 19.12.2026 (вечер) — остаток P0-сценария: операции, аварийная остановка, обрыв, переподключение
+
+Живой прогон на ноутбуке (реальный SendInput, desktop-уровень, безвредные цели):
+
+- `double_click` по пустому рабочему столу: succeeded, injected+observed
+  (condition=target_related).
+- `scroll(delta=-3)`: injected=true, статус unknown `no_observed_effect` —
+  честно («сделано, не подтверждено»), на пустом столе скроллить нечего.
+- `right_click`: succeeded, scene_changed — контекстное меню реально открылось.
+- `drag` (150×100 px): injected=true, no_observed_effect (пустой стол).
+- `hotkey esc` после right_click: injected=true, но verification
+  no_observed_effect/deadline_exceeded — меню успевало закрыться само либо
+  проверка гналась за сменой сцены; на управление не влияет (injected=true),
+  в isolate-прогоне Esc-хоткей succeeded.
+- Аварийная остановка: `stop` → SUCCEEDED, latency 0.0 ms; следующие команды
+  отклоняются (`lease_unavailable` / `host_stopped`). `resume` снимает только
+  pause — по замыслу dispatcher'а stop терминален; восстановление — аварийная
+  горячая клавиша на хосте или перезапуск.
+- Потеря связи: после внешнего kill хоста живость-проба (`move`) вернула
+  ошибку `not_connected` за ~3 с — мост не висит и не отдаёт устаревшее состояние.
+- Переподключение: перезапуск хоста + новый одноразовый код → полная сессия
+  (21 инструмент, get_state, observe, hotkey Win/Esc с scene_changed) — OK.
+
+Итог: все пункты «drag/scroll/double_click/right_click, аварийная остановка,
+потеря соединения, переподключение» из чек-листа e2e закрыты живым прогоном.
