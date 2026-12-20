@@ -70,3 +70,12 @@ OpenAI Skydive / DeskDive.
 - Требует замера на железе ноутбука (CPU/GPU/RAM) до фиксации модели и
   бюджета времени на кадр.
 - Агент на gmk — только оркестратор: получает результат, шлёт команды.
+- **Модель владельца уже есть:** `grounding-v4` — Florence-2-base (0.23B),
+  LoRA-файнтюн на GroundUI-18K, задача «инструкция -> bbox»,
+  mIoU 0.557, веса 926 МБ. В коде — `threemonkey/host/grounding.py`
+  (очередь/свежесть результатов) и `threemonkey/pointer/backend.py`
+  (Florence2Backend, torch/transformers, ленивая загрузка).
+  В 1.0: OCR на каждый кадр (быстро) + grounding-v4 по запросу
+  (instruction -> bbox). Открытый шаг — замер на CPU ноутбука и
+  упаковка (torch+transformers в установщик или ONNX Runtime).
+
