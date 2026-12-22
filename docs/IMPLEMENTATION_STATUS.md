@@ -342,3 +342,30 @@ mock-хост → motor.click; без единого кадра около LLM.
   нативный скриптинг приложений в приоритете над motor (L5).
 - Фазы P2-0…P2-6 с критериями приёмки; первая — license gate + установка
   agent-desktop на ноут + замер железа.
+
+## 22.12.2026 — P2-0: license gate ✅ + замер железа ✅ + exe на ноуте ✅
+
+License gate (проверено по первоисточникам, не по таблице спеки):
+
+| Проект | Лицензия | Источник проверки |
+|---|---|---|
+| vercel-labs/agent-desktop v1.4.1 | Apache-2.0 | GitHub API /license |
+| ghostwright/ghost-os | MIT | GitHub API /license |
+| showlab/ShowUI-2B (веса) | MIT | HF API (cardData.license) |
+| showlab/ShowUI (код) | Apache-2.0 | GitHub API /license |
+| Qwen/Qwen2-VL-2B-Instruct (база ShowUI) | Apache-2.0 | HF API |
+
+AGPL-весов нет — gate пройден, качать можно.
+
+Замер железа ноута (SSH, read-only): AMD Ryzen 3 PRO 4450U 4C/8T,
+RAM 11.3 GB (свободно 3.6), Windows 11 Pro build 26300, диск C свободно
+147.7 GB, MSAcpi thermal zone 64.1°C (прочие зоны 25–40°C, одна — мусорный
+датчик −273.2). Батарея/троттлинг под наблюдением в P2-2.
+
+agent-desktop.exe v1.4.1 (4 483 584 Б, SHA256 48a53a92…192c) доставлен на
+ноут по HTTP-через-tailscale (scp/tar-pipe/base64-stdin не сработали),
+хеш сверен на обеих сторонах; Test-Path → True.
+
+Осталось по приёмке P2-0: UIA видит Блокнот и браузер, JSON с ref'ами,
+токен-счётчик — требует запуска exe на ноуте (ожидает решения владельца:
+вручную или через запланированную задачу).
