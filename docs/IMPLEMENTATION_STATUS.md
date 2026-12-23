@@ -369,3 +369,32 @@ agent-desktop.exe v1.4.1 (4 483 584 Б, SHA256 48a53a92…192c) доставле
 Осталось по приёмке P2-0: UIA видит Блокнот и браузер, JSON с ref'ами,
 токен-счётчик — требует запуска exe на ноуте (ожидает решения владельца:
 вручную или через запланированную задачу).
+
+## 23.12.2026 — P2-0 приёмка: живой прогон agent-desktop на ноуте ✅
+
+После инцидента перегрева (98°C, аварийный reboot в 09:52) владелец заменил
+термопасту. Стресс-тест 8 воркеров × 90 с: пик 73°C (было 96–98°C в простое
+нагрузке), после — 49°C. Троттлинга нет.
+
+Прогон agent-desktop v1.4.1 на HP-EliteBookG7 (Windows 11, через SSH +
+планировщик задач — SSH-сессия не имеет desktop, UIA видит окна только
+консольной сессии; обход: schtasks /run со скриптом, output в файл):
+
+- list-apps: Notepad.exe, chrome.exe, WindowsTerminal, Island — видны ✅
+- snapshot --app Notepad.exe: ok=true, ref_count=27, refs вида
+  `@s3nrl6qi4buega:e1`, кириллица без mojibake («Редактор текста»,
+  value текста читается) ✅
+- find --name 'Редактор текста': 1 match, interactive=true ✅
+- snapshot chrome.exe: ok=true но complete=false,
+  identity_unproven_reason="Interaction lease acquisition was denied by
+  mandatory integrity policy" — Chrome на profile-picker, интерактив
+  ограничен integrity-политикой; наблюдение работает, действия — под вопросом
+- Токен-счётчика во встроенном выводе НЕТ (проверено: snapshot JSON,
+  --verbose stderr, skills get desktop/platform). Экономический критерий
+  «~273 токена на взгляд» пересчитать вручную: снапшот Блокнота = 10 845
+  символов (~3k токенов) с --compact=false; с --compact -i должен быть
+  заметно меньше — замерить в P2-2.
+
+Итог P2-0: приёмка «UIA видит Блокнот и браузер; JSON с ref'ами получен» —
+выполнена. Токен-счётчик — отдельная мера в P2-2 (бинарь его не печатает).
+Chrome-интерактив: проверить --headed на живом окне в P2-1.
