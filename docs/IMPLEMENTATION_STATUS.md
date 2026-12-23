@@ -398,3 +398,37 @@ agent-desktop.exe v1.4.1 (4 483 584 Б, SHA256 48a53a92…192c) доставле
 Итог P2-0: приёмка «UIA видит Блокнот и браузер; JSON с ref'ами получен» —
 выполнена. Токен-счётчик — отдельная мера в P2-2 (бинарь его не печатает).
 Chrome-интерактив: проверить --headed на живом окне в P2-1.
+
+## 23.12.2026 — P2-1 приёмка: «кликнуть по имени контрола» без скриншота ✅
+
+*Приёмка P2-1 (SPEC): задача «кликнуть по имени контрола» выполняется без
+единого скриншота.*
+
+Живой прогон на HP-EliteBookG7 через MCP-релей (`scripts/ad_mcp_relay.py`,
+запуск через планировщик задач, stdin/stdout-мост по SSH):
+
+1. `desktop_launch calc.exe` → pid 8692 ✅
+2. `desktop_find name="Один" app=CalculatorApp` → ref_id ✅
+3. `desktop_click ref_id=...` — Один, Плюс, Два, Равно: все 4 клика
+   delivered (delivery=delivered_unverified — headless-сессия не даёт
+   verify-обратной связи, но ввод(UIA Invoke) дошёл) ✅
+4. `desktop_find name="Отображать как 3"` → FOUND — калькулятор показал
+   1+2=3, прочитано из UIA-дерева, ноль скриншотов, ноль пикселей ✅
+
+Инфраструктура:
+- Релей `scripts/ad_mcp_relay.py`: запускает `agent-desktop.exe mcp --json`
+  и мостит stdin/stdout; на ноуте живёт как задача планировщика
+  `3mv_relay` (schtasks), Python-клиент ходит через SSH-туннель.
+- Грабли, зафиксированные и исправленные:
+  a) `C:\ProgramData\agent-desktop` содержал interaction.lock с чужим
+     DACL → `lease_integrity_denied (integrity_rid 8192)` у любого
+     интерактива. Лечится удалением папки (инструмент пересоздаёт с
+     чистым DACL). Скриншоты после этого работали, клики — тоже.
+  b) structuredContent MCP-ответа обёрнут в ключ `data`; find_by_name
+     должен раскрывать обёртку (`data.data.matches`), иначе ref=None.
+  c) Аргумент клика — `ref_id`, не `ref` (по inputSchema).
+- Обёртка `threemonkey/integrations/agent_desktop.py` закоммичена
+  (6887d7f) с исправлениями b/c; юнит-тесты репо: 271 passed, 2 skipped.
+
+Осталось на P2-1→P2-2: verify-подтверждение кликов в headed-сессии
+(на живом монитре) и замер компактного снапшота (token-экономика, P2-2).
