@@ -24,6 +24,7 @@ class PerceptionConfig:
     change_detection_fps: float = 10.0
     full_refresh_ms: float = 5000.0
     max_elements: int = 512      # hard scene cap; never accumulate unbounded
+    cells: bool = True           # L1 cell grid: OCR only on changed cells
 
 
 @dataclass

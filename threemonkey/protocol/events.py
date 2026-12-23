@@ -20,6 +20,7 @@ class EventType(str, Enum):
     ELEMENT_ADDED = "element_added"
     ELEMENT_REMOVED = "element_removed"
     ELEMENT_CHANGED = "element_changed"
+    CELL_CHANGED = "cell_changed"
     TEXT_CHANGED = "text_changed"
     LOADING_STARTED = "loading_started"
     LOADING_FINISHED = "loading_finished"

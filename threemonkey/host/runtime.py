@@ -30,6 +30,7 @@ from .commands import MotorBackend, MotorExecutor
 from .config import HostConfig
 from .grounding import GroundingOutcome, GroundingRequest, GroundingService
 from .policy import ControlPolicy, HostStatus, SceneView, TargetResolver
+from ..perception.cells import CellConfig
 from ..perception.changes import Frame
 from ..perception.pipeline import PipelineConfig, VisionPipeline
 from ..perception.tracker import Observation, TrackConfig, TrackEvent
@@ -102,6 +103,7 @@ class HostRuntime:
             ocr_min_score=self.cfg.ocr.min_confidence,
             max_ocr_rois=self.cfg.ocr.max_rois,
             full_refresh_ms=self.cfg.perception.full_refresh_ms,
+            cells=CellConfig() if self.cfg.perception.cells else None,
             track=TrackConfig(
                 match_iou=self.cfg.tracking.match_iou,
                 ambiguous_iou=self.cfg.tracking.ambiguous_iou,

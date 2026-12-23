@@ -134,7 +134,7 @@ class CommandTests(unittest.TestCase):
 class EventTests(unittest.TestCase):
     def test_full_coverage(self):
         expected = {"window_opened", "window_closed", "focus_changed", "element_added",
-                    "element_removed", "element_changed", "text_changed",
+                    "element_removed", "element_changed", "cell_changed", "text_changed",
                     "loading_started", "loading_finished", "dialog_opened",
                     "error_detected", "action_completed", "permission_revoked",
                     "human_takeover", "connection_lost", "resync_required"}

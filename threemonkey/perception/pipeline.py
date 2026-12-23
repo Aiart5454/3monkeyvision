@@ -25,6 +25,7 @@ from typing import Any
 import numpy as np
 
 from threemonkey.engine.buffer import EventBuffer
+from threemonkey.perception.cells import CellConfig, CellGrid, CellUpdate
 from threemonkey.perception.changes import ChangeConfig, ChangeDetector, ChangeResult, Frame
 from threemonkey.perception.ocr import OCRBackend, TextBlock
 from threemonkey.perception.tracker import (Observation, SceneTracker,
@@ -40,6 +41,7 @@ class PipelineConfig:
     full_refresh_ms: float = 5000.0  # periodic reconcile cadence (§4)
     change: ChangeConfig = field(default_factory=ChangeConfig)
     track: TrackConfig = field(default_factory=TrackConfig)
+    cells: CellConfig | None = None  # L1 cell grid: OCR only on changed cells
 
 
 @dataclass
@@ -88,6 +90,7 @@ class VisionPipeline:
         self.cfg = config or PipelineConfig()
         self.detector = ChangeDetector(self.cfg.change)
         self.tracker = SceneTracker(self.cfg.track)
+        self.grid = CellGrid(self.cfg.cells) if self.cfg.cells else None
         self.ocr = ocr_backend
         self.buffer = event_buffer or EventBuffer(capacity=256)
         self._ocr_failed = False
@@ -157,6 +160,13 @@ class VisionPipeline:
 
         change = self.detector.process(frame)
 
+        # L1 cell grid: map diff ROIs onto cells; OCR targets become changed
+        # cells only (static cells cost nothing), plus rate-limited events.
+        cell_update: CellUpdate | None = None
+        if self.grid is not None:
+            h, w = frame.shape
+            cell_update = self.grid.update(change, h, w, now)
+
         # Full-scan decision: explicit > initial inventory > periodic refresh.
         if full_scan is None:
             if not self._inventory_done and ocr_active:
@@ -173,7 +183,8 @@ class VisionPipeline:
         if full_scan:
             track_events, scan_blocks = self._full_scan(frame, ocr_active, now)
         else:
-            track_events, scan_blocks = self._diff_update(frame, change, ocr_active, now)
+            track_events, scan_blocks = self._diff_update(frame, change, ocr_active, now,
+                                                          cell_update)
 
         elements: list[SceneElement] = []
         for tb in self.tracker.boxes.values():
@@ -201,6 +212,9 @@ class VisionPipeline:
                 payload["ambiguous_with"] = ev.ambiguous_with
             events.append({"event": kind_map[ev.kind].value,
                            "frame_id": frame.frame_id, **payload})
+
+        if cell_update is not None:
+            events.extend(cell_update.events)
 
         for e in events:
             data = {k: v for k, v in e.items() if k != "event"}
@@ -232,14 +246,19 @@ class VisionPipeline:
         self._ocr_used = True
         return events, good
 
-    def _diff_update(self, frame: Frame, change: ChangeResult,
-                     ocr_active: bool, now: float) -> tuple[list[TrackEvent], list[TextBlock]]:
+    def _diff_update(self, frame: Frame, change: ChangeResult, ocr_active: bool,
+                     now: float, cell_update: CellUpdate | None = None,
+                     ) -> tuple[list[TrackEvent], list[TextBlock]]:
         obs: list[Observation | Any] = list(change.rois)  # geometry, unlabeled
         ocr_blocks: list[TextBlock] = []
         self._ocr_used = False
         if ocr_active:
-            targets = sorted(change.rois,
-                             key=lambda r: -(r.width * r.height))[: self.cfg.max_ocr_rois]
+            # Attention rule (SPEC_P2 L1): with a grid, OCR runs only on
+            # changed cells; without one, on the largest diff ROIs.
+            targets = (cell_update.targets if cell_update is not None
+                       else sorted(change.rois,
+                                   key=lambda r: -(r.width * r.height))[: self.cfg.max_ocr_rois])
+            targets = targets[: self.cfg.max_ocr_rois]
             failed_any = False
             for roi in targets:
                 crop = frame.image[max(0, roi.y):roi.y + roi.height,
