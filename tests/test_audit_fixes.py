@@ -641,6 +641,50 @@ class GroundingLaneTests(unittest.TestCase):
         self.assertIsNotNone(stats["grounding"])
         self.assertIn("completed", stats["grounding"])
 
+    def test_ground_command_full_frame_box(self):
+        """GROUND without element_id: full-frame grounding, box in pixels."""
+        cfg = HostConfig()
+        cfg.capture.fps = 30.0
+        cfg.perception.change_detection_fps = 20.0
+
+        class FastBackend:
+            def ground(self, jpeg, instruction):
+                return SimpleNamespace(box=(0.25, 0.5, 0.75, 1.0), text="", ms=0.5)
+
+        runtime = HostRuntime(
+            cfg, capture=MockCapture([frame()]),
+            grounding=GroundingService(FastBackend(), enabled=True))
+        runtime.grounding._current_epoch = lambda: runtime.stats()["geometry_epoch"]
+        runtime.start()
+        self.addCleanup(runtime.stop)
+        self.assertTrue(wait_for(lambda: runtime.snapshot().elements))
+        res = runtime.submit(
+            Command(operation=Operation.GROUND,
+                    arguments={"instruction": "bottom half"}), "cmd-g1")
+        self.assertIs(res.status, CommandStatus.SUCCEEDED)
+        self.assertTrue(res.data["found"])
+        # 640x360 frame: (0.25,0.5)-(0.75,1.0) -> (160,180) 320x180
+        self.assertEqual((res.data["x"], res.data["y"]), (160, 180))
+        self.assertEqual((res.data["width"], res.data["height"]), (320, 180))
+
+    def test_ground_command_lightweight_honest_failure(self):
+        """No grounding lane: GROUND fails honestly, never fabricates a box."""
+        runtime = HostRuntime(HostConfig(), capture=MockCapture([frame()]))
+        self.addCleanup(runtime.stop)
+        res = runtime.submit(
+            Command(operation=Operation.GROUND,
+                    arguments={"instruction": "button"}), "cmd-g2")
+        self.assertIs(res.status, CommandStatus.FAILED)
+        self.assertEqual(res.reason, "lightweight_mode")
+
+    def test_ground_command_requires_instruction(self):
+        runtime = HostRuntime(HostConfig(), capture=MockCapture([frame()]))
+        self.addCleanup(runtime.stop)
+        res = runtime.submit(
+            Command(operation=Operation.GROUND, arguments={}), "cmd-g3")
+        self.assertIs(res.status, CommandStatus.FAILED)
+        self.assertEqual(res.reason, "instruction_required")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -224,6 +224,7 @@ class HostClient:
                     revision=env.payload.get("revision"),
                     duration_ms=env.payload.get("duration_ms"),
                     verification=env.payload.get("verification"),
+                    data=env.payload.get("data"),
                 ))
         elif env.type is MessageType.STATE_SNAPSHOT:
             self.revision = int(env.payload.get("revision", self.revision))

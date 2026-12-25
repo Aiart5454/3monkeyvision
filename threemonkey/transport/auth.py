@@ -27,7 +27,7 @@ CONTROL_OPERATIONS = frozenset({
     "wait_until", "watch", "execute_sequence",
 })
 # Read-only operations — require the observe scope.
-OBSERVE_OPERATIONS = frozenset({"observe", "find", "verify", "get_history"})
+OBSERVE_OPERATIONS = frozenset({"observe", "find", "ground", "verify", "get_history"})
 # Session/lifecycle operations allowed for any authenticated session:
 # the local kill switch outranks everything (spec §10).
 ANY_SCOPE_OPERATIONS = frozenset({"stop", "pause", "resume"})

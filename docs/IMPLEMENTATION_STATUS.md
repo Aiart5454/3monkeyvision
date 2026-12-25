@@ -4,7 +4,7 @@
 команда теста → фактический результат → блокер → следующий шаг.
 Готовность не отмечается по существованию файла.
 
-Обновлено: 2026-12-19 (живой E2E на ноутбуке — см. ниже)
+Обновлено: 2026-12-25 (grounding-модель включена в host: GROUND-операция end-to-end, живой прогон Florence-2 на машине агента)
 
 ## Финальный аудит 18.12.2026 — статус P0
 
@@ -13,7 +13,7 @@
 | 1 | app.py: TimeoutError внутрь while + тест 60 с | done | 54b18c8 | soak-тест `THREEMONKEY_SOAK=1` — Ran 1, OK 60.6 с; сервер не падает на poll-timeout | — |
 | 2 | MotorBackend в build_runtime | done | 120f331, 070851f | платформенные тесты MotorBackend требуют GUI-сессии ноутбука (ошибка 1459 в SSH-сессии) + локального разрешения владельца | ноутбук онлайн → платформенный тест → подключение за флагом |
 | 3 | Настоящий OCR в пользовательском приложении | done | 0cf1108 | `T4_OCR_INTEGRATION=1` гейт: RapidOCR + onnxruntime 1.32.0, eslav PP-OCRv5 mobile, кириллический roundtrip OK; `build_runtime` прокидывает `ocr_backend` в HostRuntime | e2e на ноутбуке — подтверждение на реальном экране |
-| 4 | grounding-v4 ↔ Host Runtime + модель на целевом CPU | partial | — | интеграция проверена тестами (test_audit_fixes: lightweight→None, refine→применение бокса; 25 тестов OK); фактический запуск Florence-2 на Ryzen 4450U — только на ноутбуке | ноутбук онлайн → прогон на целевом CPU |
+| 4 | grounding-v4 ↔ Host Runtime + модель на целевом CPU | done (машина агента) / partial (целевой CPU) | 25.12 | GROUND-операция заведена end-to-end: protocol (Operation.GROUND, CommandResult.data) → auth (observe scope) → runtime.submit intercept (_ground_command: full-frame box в пикселях + refine по element_id через существующий crop→model→tracker путь) → app.py (гейт THREEMONKEY_GROUNDING_DIR, ленивая загрузка) → MCP-мост (инструмент ground) → CLI 3mv ground. В venv поставлены torch 2.16.0+cpu + transformers 5.27.1. Живой прогон на машине агента (EVO-X2, экран :99, форма Google): холодный вызов 2.96 с (с загрузкой 926 МБ), тёплый 0.64–0.76 с; бокс «organization input field» (156,783) 637x136; refine-режим сохраняет id элемента. Suite 282 OK (+3 теста GROUND-пути: full-frame box, lightweight→честный отказ, instruction_required). | ноутбук онлайн → прогон на целевом Ryzen 4450U (ожидаемо медленнее warm-вызова) |
 | 5 | Жизненный цикл Start/Pause/Stop + повторное разрешение | done | 36f1e30 | новый гейт: Start→Pause→Resume→Stop; после аварийной остановки политика мертва и in-process перезапуск запрещён (новая сессия = новое разрешение) | — |
 | 6 | Единая точка входа GUI+сервер | done | 845cd9f, 74012d6 | транспорт стартует автоматически с приложением; Agents-вкладка: список токенов, отзыв доступа, журнал подключений (on_session), готовый MCP JSON; сетевые настройки host/port/TLS с автогенерацией сертификата (tls.py, 5 тестов); 8 гейт-тестов main_window, suite 245 OK | — |
 | 7 | Установщики Zero Configuration | done | ce4ede1, 28e5606 (release v0.1.0) | .deb self-contained: venv со всеми зависимостями + vendored eslav PP-OCRv5 model (Apache-2.0, sha256 08705d67…) — install/remove протестированы на этой машине: headless-вход, OCR «Test 123» без скачивания, GUI-окно 980x680 на :99, чистое удаление. Windows 18.12: build_chain зелёный на ноутбуке (task 3mv_build, sleep-keeper от Modern Standby): PyInstaller host+bridge OK, smoke — host стартует с guidance-баннером (mock, pairing code, TLS-заметка), bridge без THREEMONKEY_URL даёт понятную строку; ISCC setup 105 MB, SHA256 83c9b76652c17ca6ab43de10602fbd4a674912cc3b7252da5bd29b3d195611f0 | проверка установщика на чистой системе |

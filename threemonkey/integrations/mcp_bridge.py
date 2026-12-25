@@ -267,6 +267,7 @@ class Bridge:
             "reason": result.reason,
             "revision": result.revision,
             "verification": result.verification,
+            "data": result.data,
         }
         if result.status is CommandStatus.SUCCEEDED:
             return _ok(payload)
@@ -280,6 +281,29 @@ class Bridge:
                 else ERR_COMMAND_FAILED)
         return {"ok": False, "error": {"code": code, "message": reason},
                 "result": payload}
+
+    async def ground(self, instruction: str = "", element_id: str = "",
+                     deadline_ms: int = 120000) -> dict:
+        """Florence-2 grounding lane: a precise box for a described UI
+        element. element_id empty -> ground over the whole current frame;
+        element_id set -> refine that observe element's bounds in place.
+        Read-only: never injects input. The first call pays the lazy model
+        load (generous deadline_ms); later calls are warm."""
+        from ..protocol.commands import CommandTarget
+        if not instruction.strip():
+            return _err(ERR_INVALID_TARGET, "instruction is required")
+        target = None
+        if element_id:
+            snap = self._snapshot
+            target = CommandTarget(revision=snap.revision if snap else 0,
+                                   element_id=element_id)
+        command = Command(
+            operation=Operation.GROUND,
+            target=target,
+            arguments={"instruction": instruction},
+            deadline_ms=int(deadline_ms),
+        )
+        return await self._run(command)
 
     async def click(self, element_id: str = "", x: Optional[int] = None,
                     y: Optional[int] = None, revision: Optional[int] = None,
@@ -620,6 +644,20 @@ def build_mcp_server(bridge: Bridge):
     async def get_state() -> dict:
         """Connection status: session, scopes, current revision, event backlog."""
         return bridge.get_state()
+
+    @mcp.tool()
+    async def ground(instruction: str, element_id: str = "",
+                     deadline_ms: int = 120000) -> dict:
+        """Locate a UI element by description with the Florence-2 grounding
+        model (grounding-v4): returns a precise bounding box in screen pixels
+        (x, y, width, height) plus the normalized raw_box. element_id empty
+        -> ground over the whole current frame; element_id set -> refine that
+        observe element's bounds in place. Read-only, never injects input.
+        First call loads the model lazily (may take a while); set a generous
+        deadline_ms for it."""
+        return await bridge.ground(instruction=instruction,
+                                   element_id=element_id,
+                                   deadline_ms=deadline_ms)
 
     @mcp.tool()
     async def poll_events(limit: int = 50) -> dict:

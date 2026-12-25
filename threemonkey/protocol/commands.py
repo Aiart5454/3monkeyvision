@@ -18,6 +18,7 @@ MAX_SEQUENCE_STEPS = 16  # execute_sequence bound
 class Operation(str, Enum):
     OBSERVE = "observe"
     FIND = "find"
+    GROUND = "ground"
     CLICK = "click"
     MOVE = "move"
     DRAG = "drag"
@@ -188,6 +189,8 @@ class CommandResult:
     duration_ms: int | None = None
     # Injection acknowledgement is separate from observed verification.
     verification: dict | None = None  # {"injected": bool, "observed": bool | None}
+    # Read-operation payload (e.g. grounding box). None for control ops.
+    data: dict | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -197,4 +200,5 @@ class CommandResult:
             "revision": self.revision,
             "duration_ms": self.duration_ms,
             "verification": self.verification,
+            "data": self.data,
         }

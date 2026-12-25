@@ -23,7 +23,7 @@ import numpy as np
 
 from ..engine.buffer import EventBuffer
 from ..io.base import IoError
-from ..protocol.commands import Command, CommandResult, CommandStatus
+from ..protocol.commands import Command, CommandResult, CommandStatus, Operation
 from ..protocol.events import Event, EventType
 from ..protocol.state import Bounds, Display, Element, StateSnapshot
 from .commands import MotorBackend, MotorExecutor
@@ -284,6 +284,10 @@ class HostRuntime:
         cancel_token is an optional caller-supplied cancellation event;
         every command also carries its own absolute deadline and token.
         """
+        if command.operation is Operation.GROUND:
+            # Grounding is inference, not injection: served without the
+            # motor (Linux/macOS have no motor; the lane is read-only).
+            return self._ground_command(command, command_id or uuid.uuid4().hex)
         if self.executor is None:
             return CommandResult(command_id, CommandStatus.FAILED, "no_motor_backend")
         return self.executor.submit(command, command_id, cancel_token)
@@ -365,6 +369,105 @@ class HostRuntime:
             return outcome if outcome.error else None
         self._apply_grounding(outcome)
         return outcome
+
+    def _ground_command(self, command: Command, command_id: str) -> CommandResult:
+        """Serve a GROUND operation (read-only, motor-free).
+
+        With an element_id (target or arguments): refine that observe
+        element's bounds in place via the crop->model->tracker path.
+        Without: ground over the full latest frame and return the box in
+        screen pixels. The first call pays the lazy model load, so the
+        wait is generous; later calls are warm.
+        """
+        t0 = time.monotonic()
+        instruction = str(command.arguments.get("instruction", "")).strip()
+        if not instruction:
+            return CommandResult(command_id, CommandStatus.FAILED,
+                                 "instruction_required")
+        if self.grounding is None or self.grounding.lightweight:
+            return CommandResult(command_id, CommandStatus.FAILED,
+                                 "lightweight_mode")
+        img = self._latest_img
+        if img is None:
+            return CommandResult(command_id, CommandStatus.FAILED, "no_frame")
+        element_id = ""
+        if command.target is not None:
+            element_id = command.target.element_id or ""
+        element_id = element_id or str(command.arguments.get("element_id", "") or "")
+        wait_s = max(self.cfg.grounding.timeout_ms, 120_000) / 1000.0
+        h, w = img.shape[:2]
+        try:
+            import cv2
+            if element_id:
+                with self._scene_lock:
+                    el = next((e for e in self._scene_view.elements
+                               if e.id == element_id), None)
+                if el is None:
+                    return CommandResult(command_id, CommandStatus.FAILED,
+                                         f"unknown_element: {element_id}")
+                b = el.bounds
+                crop = img[max(0, b.y):b.y + b.height,
+                           max(0, b.x):b.x + b.width]
+                if crop.size == 0:
+                    return CommandResult(command_id, CommandStatus.FAILED,
+                                         "empty_crop")
+                ok, buf = cv2.imencode(".jpg", crop)
+                scene_id = element_id
+            else:
+                ok, buf = cv2.imencode(".jpg", img)
+                scene_id = "frame"
+            if not ok:
+                return CommandResult(command_id, CommandStatus.FAILED,
+                                     "jpeg_encode_failed")
+            jpeg = buf.tobytes()
+        except Exception as exc:  # noqa: BLE001
+            return CommandResult(command_id, CommandStatus.FAILED,
+                                 f"grounding encode: {exc}")
+        request = GroundingRequest(
+            request_id=uuid.uuid4().hex, scene_id=scene_id,
+            instruction=instruction, jpeg=jpeg,
+            geometry_epoch=self._geometry_epoch, created_at=time.time(),
+        )
+        outcome = self.grounding.submit(request, timeout=wait_s)
+        ms = int((time.monotonic() - t0) * 1000)
+        if outcome.stale:
+            return CommandResult(command_id, CommandStatus.FAILED, "stale")
+        if outcome.error:
+            return CommandResult(command_id, CommandStatus.FAILED,
+                                 outcome.error)
+        if outcome.result is None:
+            return CommandResult(command_id, CommandStatus.SUCCEEDED,
+                                 "not_found", duration_ms=ms,
+                                 data={"found": False, "scene_id": scene_id})
+        x1, y1, x2, y2 = outcome.result.box
+        data: dict = {"found": True, "scene_id": scene_id,
+                      "raw_box": [round(float(x1), 4), round(float(y1), 4),
+                                  round(float(x2), 4), round(float(y2), 4)],
+                      "ms": round(outcome.ms, 1)}
+        with self._scene_lock:
+            rev = self._scene_view.revision
+        if element_id:
+            # Bounded refinement rule: a result outside the element's own
+            # bounds does not move the element (same as the ground() lane).
+            self._apply_grounding(outcome)
+            with self._scene_lock:
+                el2 = next((e for e in self._scene_view.elements
+                            if e.id == element_id), None)
+            if el2 is not None:
+                data["bounds"] = {"x": el2.bounds.x, "y": el2.bounds.y,
+                                  "width": el2.bounds.width,
+                                  "height": el2.bounds.height}
+            return CommandResult(command_id, CommandStatus.SUCCEEDED, "ok",
+                                 revision=rev, duration_ms=ms, data=data)
+        # Full-frame: normalized box -> screen pixels.
+        cx1, cy1 = min(max(float(x1), 0.0), 1.0), min(max(float(y1), 0.0), 1.0)
+        cx2, cy2 = min(max(float(x2), 0.0), 1.0), min(max(float(y2), 0.0), 1.0)
+        data["x"] = int(round(cx1 * w))
+        data["y"] = int(round(cy1 * h))
+        data["width"] = max(1, int(round((cx2 - cx1) * w)))
+        data["height"] = max(1, int(round((cy2 - cy1) * h)))
+        return CommandResult(command_id, CommandStatus.SUCCEEDED, "ok",
+                             revision=rev, duration_ms=ms, data=data)
 
     def _apply_grounding(self, outcome: GroundingOutcome) -> None:
         """Apply a grounded box as a refinement of the SAME element — the

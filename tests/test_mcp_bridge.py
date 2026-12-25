@@ -287,9 +287,9 @@ class BridgeGateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tools, {
             "observe", "get_state", "poll_events", "click", "type_text",
             "hotkey", "stop", "pause", "resume",
-            "find", "move", "drag", "scroll", "right_click", "double_click",
-            "wait_until", "watch", "subscribe", "unsubscribe", "verify",
-            "execute_sequence"})
+            "find", "ground", "move", "drag", "scroll", "right_click",
+            "double_click", "wait_until", "watch", "subscribe", "unsubscribe",
+            "verify", "execute_sequence"})
         # every registered tool has a typed schema
         for t in await mcp.list_tools():
             self.assertIsInstance(t.inputSchema, dict)

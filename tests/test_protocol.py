@@ -125,9 +125,10 @@ class CommandTests(unittest.TestCase):
                     arguments={"steps": [{"operation": "rm_rf"}]})
 
     def test_full_coverage(self):
-        expected = {"observe", "find", "click", "move", "drag", "scroll", "type",
-                    "hotkey", "wait_until", "watch", "execute_sequence", "verify",
-                    "pause", "resume", "stop", "open_viewer", "takeover", "get_history"}
+        expected = {"observe", "find", "ground", "click", "move", "drag", "scroll",
+                    "type", "hotkey", "wait_until", "watch", "execute_sequence",
+                    "verify", "pause", "resume", "stop", "open_viewer", "takeover",
+                    "get_history"}
         self.assertEqual({o.value for o in Operation}, expected)
 
 

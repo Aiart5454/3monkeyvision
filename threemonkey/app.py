@@ -111,8 +111,30 @@ def build_runtime(mock: bool, stop_file: Path | None):
 
     runtime = HostRuntime(cfg, capture=capture, motor=motor, indicator=ind,
                           gate=gate, ocr_backend=ocr_backend)
-    note = ("real capture; observing only" if motor is None
-            else "real capture; control lane active") + control_note + ocr_note
+    # Grounding lane (owner audit §5): opt-in via THREEMONKEY_GROUNDING_DIR
+    # pointing at a Florence-2 grounding checkpoint (grounding-v4). The
+    # model loads lazily on the first GROUND call, so startup stays immediate.
+    grounding_note = ""
+    gdir = os.environ.get("THREEMONKEY_GROUNDING_DIR", "").strip()
+    if gdir and runtime.grounding is None:
+        try:
+            from .host.grounding import GroundingService
+            from .pointer.backend import Florence2Backend
+            backend = Florence2Backend(
+                model_dir=gdir,
+                device=(os.environ.get("THREEMONKEY_GROUNDING_DEVICE", "")
+                        .strip() or "cpu"),
+            )
+            runtime.grounding = GroundingService(
+                backend, enabled=True,
+                current_epoch=lambda: runtime._geometry_epoch,
+            )
+            grounding_note = f"; grounding: Florence-2 ({os.path.basename(gdir)})"
+        except Exception as exc:  # noqa: BLE001 - honest degradation
+            grounding_note = f"; grounding DISABLED: {type(exc).__name__}: {exc}"
+    note = (("real capture; observing only" if motor is None
+             else "real capture; control lane active")
+            + control_note + ocr_note + grounding_note)
     return runtime, [cleanup], note
 
 
