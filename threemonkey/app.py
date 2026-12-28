@@ -130,6 +130,16 @@ def build_runtime(mock: bool, stop_file: Path | None):
                 current_epoch=lambda: runtime._geometry_epoch,
             )
             grounding_note = f"; grounding: Florence-2 ({os.path.basename(gdir)})"
+            # S2 streaming branch: continuous auto-refine lane.
+            if (cfg.grounding.auto
+                    or os.environ.get("THREEMONKEY_GROUNDING_AUTO", "").strip() == "1"):
+                from .host.auto_label import AutoLabeler
+                labeler = AutoLabeler(runtime, runtime.grounding,
+                                      batch=cfg.grounding.auto_batch)
+                runtime.auto_labeler = labeler
+                labeler.start()
+                cleanup.append(labeler.stop)
+                grounding_note += "; auto-label: on"
         except Exception as exc:  # noqa: BLE001 - honest degradation
             grounding_note = f"; grounding DISABLED: {type(exc).__name__}: {exc}"
     note = (("real capture; observing only" if motor is None

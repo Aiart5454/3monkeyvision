@@ -87,6 +87,9 @@ class GroundingConfig:
     device: str = "cpu"
     max_new_tokens: int = 16
     timeout_ms: int = 5000
+    # S2 streaming branch: continuous auto-refine lane (THREEMONKEY_GROUNDING_AUTO=1)
+    auto: bool = False
+    auto_batch: int = 3  # max elements refined per scene update
 
 
 @dataclass

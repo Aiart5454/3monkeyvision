@@ -461,3 +461,36 @@ Chrome-интерактив: проверить --headed на живом окн�
 - Flaky-анализ: failures ротировали между timing-тестами
   (bridge-connect, main-window confirm) при разном составе прогонов —
   не интерференция модулей, а CPU- contention. Лечится щедрым таймаутом.
+
+## S2 — авто-разметка: непрерывная lane уточнения (29.12.2026)
+
+Цель владельца (25.12): «маленькая модель гонит видеокадры и отдаёт
+агенту готовую структуру» — агент получает уточнённую сцену, не вызывая
+ground() вручную.
+
+- Новый модуль `threemonkey/host/auto_label.py` — `AutoLabeler`:
+  фоновый воркер непрерывно уточняет изменившиеся **подписанные**
+  элементы через существующий GroundingService (single-slot, latest-wins,
+  epoch, lightweight-деградация) и применяет их через
+  `HostRuntime._apply_grounding`. Инференс не блокирует capture/analysis;
+  батч ограничен (по умолчанию 3, крупные первыми), статичные элементы
+  дедуплицируются ключом (bounds, label), lightweight-режим — lane пуста.
+- v1 — только text-anchored: элементы без OCR-метки в модель не идут
+  (риск галлюцинированных боксов), остаются geometry-only.
+- **Оверлей, а не мутация трекера**: `tracker.update` каждый цикл
+  перезатирает bounds уточнённого трека сырой observацией — уточнение
+  (и ручное ground(), и авто) стиралось на следующем кадре, а авто-lane
+  осциллировала бы. Решение: `runtime._refinements` (scene_id ->
+  (refined Bounds, source key)); трекер хранит сырую геометрию,
+  `_build_scene_view` проецирует оверлей (валиден, пока IoU с источником
+  ≥ 0.3 — элемент уехал: оверлей сброшен, lane уточнит заново).
+  Протокол не менялся: уточнение приходит через обычные observe/watch/
+  events (событие `updated`).
+- Включение: `THREEMONKEY_GROUNDING_AUTO=1` (или `grounding.auto` в
+  конфиге), батч — `grounding.auto_batch`. Статистика —
+  `stats()["auto_label"]` (queued/submitted/applied/stale/empty/
+  unavailable/deferred/pending).
+- Тесты: `tests/test_auto_label.py` — 6 кейсов (E2E-уточнение,
+  регрессия осцилляции на циклических кадрах, пропуск без метки,
+  lightweight idle, батч/дедуп, оверлей при сдвиге элемента).
+  Сюита: **Ran 288, OK (skipped=2)**.

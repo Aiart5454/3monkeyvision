@@ -27,13 +27,14 @@ from ..protocol.commands import Command, CommandResult, CommandStatus, Operation
 from ..protocol.events import Event, EventType
 from ..protocol.state import Bounds, Display, Element, StateSnapshot
 from .commands import MotorBackend, MotorExecutor
+from .auto_label import AutoLabeler
 from .config import HostConfig
 from .grounding import GroundingOutcome, GroundingRequest, GroundingService
 from .policy import ControlPolicy, HostStatus, SceneView, TargetResolver
 from ..perception.cells import CellConfig
 from ..perception.changes import Frame
 from ..perception.pipeline import PipelineConfig, VisionPipeline
-from ..perception.tracker import Observation, TrackConfig, TrackEvent
+from ..perception.tracker import Observation, TrackConfig, TrackEvent, iou
 from ..perception.workers import CoalescingQueue, OcrJob, ocr_worker, shutdown_worker
 
 _EVENT_BY_TRACK_KIND = {
@@ -96,6 +97,13 @@ class HostRuntime:
                 events_since=self._events_since_seq,
             )
         self.grounding = grounding
+        # S2 auto-refine lane (host/auto_label.py); None = off.
+        self.auto_labeler: AutoLabeler | None = None
+        # Grounding refinements as a HOST-SIDE overlay: scene_id ->
+        # (refined Bounds, source key tuple). The tracker keeps raw
+        # geometry so the next observation cannot clobber a refinement,
+        # and the lane never oscillates on its own output.
+        self._refinements: dict[str, tuple] = {}
 
         self._pipeline: VisionPipeline | None = None
         self._pipeline_cfg = PipelineConfig(
@@ -245,6 +253,11 @@ class HostRuntime:
         if self.grounding is not None:
             try:
                 self.grounding.stop()
+            except Exception:
+                pass
+        if self.auto_labeler is not None:
+            try:
+                self.auto_labeler.stop()
             except Exception:
                 pass
         try:
@@ -495,11 +508,20 @@ class HostRuntime:
         nh = max(1, min(int(round(wy * b.height)), b.height - ny))
         if (nx, ny, nw, nh) == (0, 0, b.width, b.height):
             return  # refinement changes nothing
-        tb.bounds = Bounds(b.x + nx, b.y + ny, nw, nh)
+        refined = Bounds(b.x + nx, b.y + ny, nw, nh)
+        source_key = (b.x, b.y, b.width, b.height)
+        prev = self._refinements.get(tb.scene_id)
+        if prev is not None and prev[0] == refined and prev[1] == source_key:
+            return  # already refined to this exact state
+        # Overlay, NOT a tracker mutation: the tracker keeps raw geometry so
+        # the next observation cannot clobber the refinement (and the auto
+        # lane never oscillates on its own output). The scene view projects
+        # it; clicks resolve against the refined bounds like before.
+        self._refinements[tb.scene_id] = (refined, source_key)
         tb.revision += 1
         tracker.revision += 1
         self._emit_track_events(
-            [TrackEvent("updated", tb.scene_id, tb.bounds)],
+            [TrackEvent("updated", tb.scene_id, refined)],
             tracker.revision, boxes=tracker.boxes)
 
     # -- loops -----------------------------------------------------------------
@@ -610,6 +632,14 @@ class HostRuntime:
         with self._scene_lock:
             self._scene_view = self._build_scene_view(displays)
         self._emit_track_events(result.track_events, result.revision)
+        if self.auto_labeler is not None and self._pipeline is not None:
+            # S2: queue auto-refine for changed labeled elements (non-blocking).
+            self.auto_labeler.note_scene(self._pipeline.tracker.boxes, img)
+        if self._refinements and self._pipeline is not None:
+            # Drop overlays for elements the tracker no longer knows.
+            alive = self._pipeline.tracker.boxes
+            for sid in [k for k in self._refinements if k not in alive]:
+                del self._refinements[sid]
 
     def _build_scene_view(self, displays) -> SceneView:
         tracker = self._pipeline.tracker if self._pipeline else None
@@ -625,7 +655,7 @@ class HostRuntime:
                 id=tb.scene_id,
                 role="ui_element",
                 label=tb.label or "",
-                bounds=tb.bounds,
+                bounds=self._overlay_bounds(tb),
                 display_id=display_id,
                 confidence=tb.confidence,
                 source="ocr" if tb.source in ("ocr", "accessibility") else "vision",
@@ -635,6 +665,22 @@ class HostRuntime:
         )
         return SceneView(revision=tracker.revision, geometry_epoch=self._geometry_epoch,
                          elements=elements, displays=tuple(displays))
+
+    def _overlay_bounds(self, tb):
+        """Project the grounding refinement overlay for one element.
+
+        The overlay stays valid only while the element is still where it
+        was refined (IoU with the refinement source >= 0.3). A moved or
+        resized element drops the overlay and the auto lane re-refines it.
+        """
+        ref = self._refinements.get(tb.scene_id)
+        if ref is None:
+            return tb.bounds
+        refined, source_key = ref
+        sx, sy, sw, sh = source_key
+        if iou(tb.bounds, Bounds(sx, sy, sw, sh)) < 0.3:
+            return tb.bounds  # element moved: refinement is stale
+        return refined
 
     def _scene_view_provider(self) -> SceneView:
         with self._scene_lock:
@@ -831,6 +877,8 @@ class HostRuntime:
             "input_stop_latency_ms": self._stats["input_stop_latency_ms"],
             "grounding": (self.grounding.stats_snapshot()
                           if self.grounding is not None else None),
+            "auto_label": (self.auto_labeler.stats_snapshot()
+                           if self.auto_labeler is not None else None),
             "errors": list(self._stats["errors"][-5:]),
             "motor": dict(self.executor.stats) if self.executor else None,
         }
