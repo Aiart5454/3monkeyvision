@@ -16,6 +16,10 @@
 #
 # Usage: packaging/ubuntu/build-deb.sh [version]
 set -euo pipefail
+# PYTHONPATH leak guard: an inherited PYTHONPATH (e.g. Hermes shell env) is
+# visible to the venv's pip, which then treats deps as "already satisfied"
+# and skips them — the deb ships without websockets/numpy/msgpack/Pillow.
+unset PYTHONPATH
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 VERSION="${1:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$REPO/pyproject.toml" | head -1)}"
 PYTHON="${PYTHON:-python3}"
