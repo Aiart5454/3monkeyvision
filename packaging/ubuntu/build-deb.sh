@@ -48,6 +48,10 @@ mkdir -p "$STAGE/DEBIAN" "$STAGE$LIBDIR" \
 # dpkg install they must point at the final LIBDIR, not the build temp dir.
 find "$VENV/bin" -type f -exec sed -i "s|$STAGE||g" {} +
 sed -i "s|$STAGE||g" "$VENV/pyvenv.cfg"
+# .pyc caches embed STAGE paths in co_filename (traceback source lines);
+# dropping them lets the installed venv recompile bytecode at final paths
+# (one-time few seconds on first import).
+find "$VENV" -name "__pycache__" -type d -prune -exec rm -rf {} +
 
 # --- payload: pure-python packages -------------------------------------------
 cp -r "$REPO/threemonkey" "$STAGE$LIBDIR/threemonkey"
