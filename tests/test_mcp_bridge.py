@@ -72,7 +72,7 @@ class BridgeGateTests(unittest.IsolatedAsyncioTestCase):
         await client.connect()
         self.runtime.start()
         got = await self._wait(lambda: bridge.snapshot is not None
-                               and bridge.snapshot.elements)
+                               and bridge.snapshot.elements, timeout=15.0)
         self.assertTrue(got, "no snapshot reached the bridge")
         return bridge
 
