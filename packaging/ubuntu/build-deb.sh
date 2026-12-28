@@ -44,6 +44,10 @@ mkdir -p "$STAGE/DEBIAN" "$STAGE$LIBDIR" \
 # extras: app (websockets/msgpack/numpy/mss) + perception (rapidocr/onnxruntime/
 # opencv-headless + bundled models) + pointer + mcp bridge + tls (cryptography)
 "$VENV/bin/pip" install --quiet "$REPO[app,io,perception,pointer,mcp,tls]"
+# venv console scripts bake the STAGE absolute path into shebangs; after
+# dpkg install they must point at the final LIBDIR, not the build temp dir.
+find "$VENV/bin" -type f -exec sed -i "s|$STAGE||g" {} +
+sed -i "s|$STAGE||g" "$VENV/pyvenv.cfg"
 
 # --- payload: pure-python packages -------------------------------------------
 cp -r "$REPO/threemonkey" "$STAGE$LIBDIR/threemonkey"
