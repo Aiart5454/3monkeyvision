@@ -116,5 +116,24 @@ class TestConsentGate(unittest.TestCase):
                 gate.authorize()
 
 
+class NullIndicatorTests(unittest.TestCase):
+    """No Tk -> observe-only host keeps running, control stays refused."""
+
+    def test_gate_refuses_control_with_null_indicator(self):
+        from threemonkey.io.indicator import NullIndicator
+        gate = ConsentGate(indicator=NullIndicator())
+        self.addCleanup(gate.stop)
+        with self.assertRaises(ConsentError):
+            gate.authorize()
+        # the failed authorize must not grant a lease
+        with self.assertRaises(LeaseRevokedError):
+            gate.check()
+
+    def test_null_indicator_matches_protocol(self):
+        from threemonkey.io.base import Indicator
+        from threemonkey.io.indicator import NullIndicator
+        self.assertIsInstance(NullIndicator(), Indicator)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -70,12 +70,25 @@ def build_runtime(mock: bool, stop_file: Path | None):
         return runtime, [], "mock (scripted frames, recording motor)"
 
     from .io import factory
-    from .io.indicator import Indicator
+    from .io.base import IoError
+    from .io.indicator import Indicator, NullIndicator
     from .perception.ocr import make_backend
     # One indicator + ONE ConsentGate shared by policy, pointer and motor:
     # the lease must be granted on the same gate the pointer checks.
+    ind_note = ""
     ind = Indicator()
-    ind.start()
+    try:
+        ind.start()
+    except IoError as exc:
+        # Tk unavailable (e.g. deb venv whose interpreter lacks tkinter):
+        # degrade to observe-only instead of crashing the host. The gate
+        # still refuses control — NullIndicator.show() raises ConsentError
+        # ("no visible indicator -> no control", SECURITY.md). A real
+        # control lane on Windows re-raises: there the indicator is bundled.
+        if os.environ.get("THREEMONKEY_CONTROL") == "1" and sys.platform == "win32":
+            raise
+        ind = NullIndicator()
+        ind_note = f"; indicator unavailable ({type(exc).__name__}) — observe-only"
     capture, pointer, gate, hotkey = factory.make_stack(
         stop_file=stop_file, indicator=ind)
 
@@ -144,7 +157,7 @@ def build_runtime(mock: bool, stop_file: Path | None):
             grounding_note = f"; grounding DISABLED: {type(exc).__name__}: {exc}"
     note = (("real capture; observing only" if motor is None
              else "real capture; control lane active")
-            + control_note + ocr_note + grounding_note)
+            + control_note + ind_note + ocr_note + grounding_note)
     return runtime, [cleanup], note
 
 

@@ -494,3 +494,24 @@ ground() вручную.
   регрессия осцилляции на циклических кадрах, пропуск без метки,
   lightweight idle, батч/дедуп, оверлей при сдвиге элемента).
   Сюита: **Ran 288, OK (skipped=2)**.
+
+### S2 live-тест (29.12.2026, EVO-X2, :99) + фикс индикатора
+
+- Host из дерева репо + deb-venv (torch 2.16+cpu, transformers 5.27.1),
+  реальный X11-capture, rapidocr (eslav), Florence-2 grounding-v4,
+  `THREEMONKEY_GROUNDING_AUTO=1`.
+- Результат: 3 подписанных элемента на экране; авто-lane:
+  `queued=3, submitted=3, applied=2, stale=1` — модель уточнила 2 элемента
+  (ячейка → текстовая полоса, напр. `(12,136,96,96) → (20,206,84,17)`,
+  в пределах источника); третий честно вернул stale/None — выдумок нет.
+  Стабильность 15с: `SUBMITTED_DELTA=0` — осцилляции нет, оверлей живёт.
+- В ходе прогона найден продуктовый баг: установленный deb real-mode host
+  падал на Indicator — venv 3.12, tkinter есть только у системного python
+  3.14 (python3-tk). E2E это маскировал (гоняется с `--mock`).
+- Фикс: `NullIndicator` (show() → ConsentError; гейт отклоняет control —
+  инвариант SECURITY.md «нет индикатора → нет control» сохранён),
+  `build_runtime` деградирует в observe-only с честной пометкой в NOTE;
+  Windows+`THREEMONKEY_CONTROL=1` — по-прежнему raise. Живая проверка:
+  host поднялся на :99, NOTE «indicator unavailable (IoError) —
+  observe-only», OCR видит панель. Тесты: +2 (отказ control с
+  NullIndicator, соответствие Protocol) — сюита **Ran 290, OK (skipped=2)**.

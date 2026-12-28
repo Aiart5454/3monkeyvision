@@ -11,7 +11,7 @@ from __future__ import annotations
 import queue
 import threading
 
-from .base import IoError
+from .base import ConsentError, IoError
 
 _WIDTH = 210
 _HEIGHT = 38
@@ -105,3 +105,29 @@ class Indicator:
         root.after(50, poll)
         self._ready.set()
         root.mainloop()
+
+
+class NullIndicator:
+    """Honest stand-in for hosts where Tk is unavailable (SECURITY.md).
+
+    The overlay can never be shown, so control stays refused: show()
+    raises ConsentError, which ConsentGate.authorize() propagates —
+    the same outcome as passing no indicator at all. Observe-only
+    hosts keep running instead of crashing at startup (the deb venv
+    has no tkinter on systems whose python3-tk targets another
+    interpreter).
+    """
+
+    degraded = True
+
+    def start(self) -> None:  # protocol no-op
+        pass
+
+    def show(self) -> None:
+        raise ConsentError("no visible indicator: control refused")
+
+    def hide(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
