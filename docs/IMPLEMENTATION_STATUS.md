@@ -515,3 +515,22 @@ ground() вручную.
   host поднялся на :99, NOTE «indicator unavailable (IoError) —
   observe-only», OCR видит панель. Тесты: +2 (отказ control с
   NullIndicator, соответствие Protocol) — сюита **Ran 290, OK (skipped=2)**.
+
+### Пересборка deb с S2 (29.12.2026)
+
+- `dist/3monkey_vision-linux-amd64.deb` (132 МБ, python 3.12, amd64);
+  payload содержит `auto_label.py` и NullIndicator; stage-пути и
+  `__pycache__` отсутствуют (проверено `dpkg-deb -x` + grep).
+- Переустановка `apt install --reinstall`: torch 2.16+cpu / transformers
+  5.27.1 пережили (dpkg не удаляет файлы вне пакета).
+- E2E-канон `scripts/e2e_mcp_linux.py` из нейтрального cwd python'ом
+  установленного deb — **E2E_OK** (все тулы MCP-моста вызваны).
+  Ловушка подтвердилась: без явного `PYTHONPATH=` унаследованное
+  окружение Hermes ломает numpy в deb-venv.
+- Реальный хост из установленного пакета (`/usr/bin/3monkey-vision-host`,
+  DISPLAY=:99, `THREEMONKEY_GROUNDING_DIR=grounding-v4`): поднялся,
+  NOTE «real capture; observing only; indicator unavailable (IoError) —
+  observe-only; OCR: rapidocr; grounding: Florence-2 (grounding-v4)»,
+  транспорт + pairing-код — баг индикатора от 28.12 в продукте закрыт.
+- Приёмка P2-2 (headed verify + замер компактного снапшота) блокирована:
+  ноут офлайн с 25.12 (SSH/ping таймаут).
