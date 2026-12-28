@@ -432,3 +432,32 @@ Chrome-интерактив: проверить --headed на живом окн�
 
 Осталось на P2-1→P2-2: verify-подтверждение кликов в headed-сессии
 (на живом монитре) и замер компактного снапшота (token-экономика, P2-2).
+
+## 28.12.2026 — сборка на EVO-X2 (хост-машине агента), deb + E2E
+
+- Задача: собрать и установить 3monkeyvision на EVO-X2 (ноутбук не
+  доступен — SSH таймаут; решение владельца «собери на своей системе»).
+- Коммиты (запушено, remote подтверждён `git ls-remote`):
+  - `5ec59ea` P2-2 soak-скрипт `scripts/p22_soak.py` (смоук 60с: 434
+    кадра, p95 921мс < гейта 1500мс) + таймаут bridge-connect 6с→15с;
+  - `42bd4bc` `build-deb.sh`: `unset PYTHONPATH` — унаследованный
+    PYTHONPATH (окружение Hermes) протекал в pip внутри venv, тот
+    считал websockets/numpy/msgpack/Pillow/onnxruntime «уже стоящими»
+    и пропускал их → deb выходил без рантайм-зависимостей, E2E падал на
+    `ModuleNotFoundError: websockets`. Проверка: `dpkg-deb -c` — все 5
+    пакетов в venv (websockets 110 файлов, numpy 1439 и т.д.).
+  - `b06472f` таймаут snapshot-wait в bridge-тестах 15с→60с: под CPU-
+    нагрузкой (strata-host ~63%) push снапшота приходит позже 15с;
+    изолированно тесты прошли 3/3, под нагрузкой failures «плавали»
+    между timing-зависимыми тестами.
+- Результаты: сюита `discover -s tests` — **Ran 282, OK (skipped=2)**
+  (skipped — известные гейты); `prototype.test_core` — OK.
+- deb: `dist/3monkey_vision-linux-amd64.deb` (91МБ, python 3.12.16,
+  amd64) установлен (`apt install --reinstall`), E2E-канон
+  `scripts/e2e_mcp_linux.py` с `/usr/lib/3monkey-vision/venv/bin/python`
+  из нейтрального cwd — **E2E_OK** (все тулы MCP-моста вызваны).
+- В .venv репо доустановлен `mcp>=1.30,<2` (стоял 2.3.0 из системного
+  окружения — FastMCP v2 API несовместим, тест моста ERROR'ил).
+- Flaky-анализ: failures ротировали между timing-тестами
+  (bridge-connect, main-window confirm) при разном составе прогонов —
+  не интерференция модулей, а CPU- contention. Лечится щедрым таймаутом.
