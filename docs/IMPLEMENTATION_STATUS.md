@@ -662,3 +662,16 @@ grounding-v4 — fine-tune этого чекпоинта (GroundUI-18K, лице
 MIT-совместима для внутренних исследований; веса производны от MIT-модели).
 ShowUI-2B в продукте НЕ используется — план спека «ShowUI-2B класс»
 закрыт тем же Florence-2, что уже прошёл лицензионный гейт P2-0.
+
+### Deb с P2-4 (29.12.2026)
+
+- `dist/3monkey_vision-linux-amd64.deb` (132 МБ) пересобран: payload
+  содержит `host/caption.py`, `CELL_DESCRIBED` в events.py (проверено
+  dpkg-deb -x).
+- Переустановка `apt install --reinstall` — OK; E2E-канон
+  (`scripts/e2e_mcp_linux.py`, нейтральный cwd) — **E2E_OK**.
+- Установленный пакет в real mode с `THREEMONKEY_VLM=1` +
+  `THREEMONKEY_VLM_DIR`: NOTE «vlm: Florence-2 captions
+  (grounding-v4)» — lane работает из продукта.
+- Веса grounding-v4 в deb НЕ включены (как и whisper): оператор ставит
+  чекпоинт сам (env `THREEMONKEY_VLM_DIR`), лицензия MIT задокументирована.
