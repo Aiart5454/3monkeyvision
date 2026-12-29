@@ -749,3 +749,38 @@ client `on_event`); не хватало legs «уведомить агента»
    из P2-0 пересмотрен в пользу «сравнительной экономии».
 
 **P2-2_ACCEPTANCE_OK** (клики delivered + результат прочитан + экономия 84%).
+
+---
+
+## 29.12.2026 — P2-3/P2-4: прогон тестов на живом ноуте (Windows)
+
+Полный `unittest discover` на ноутбуке (3mv-p2, venv 3mv/.venv, Python 3.12.10):
+
+**Первый прогон: 339 tests, FAILED (failures=5, errors=6, skipped=7).**
+Все 11 падений — Windows-специфичные, разобраны и починены (commit 546d3c0):
+
+1. **5 FAIL test_audio** — корень один: `_child_usage()` делает
+   `import resource`, которого на Windows нет → каждое submit() уходило
+   в error-ветку. Фикс: ImportError → usage=None → cpu_ms=0.0.
+2. **3 ERROR test_tls** — не было extras `cryptography` в venv.
+   `pip install mcp cryptography` (обе опции из pyproject).
+3. **1 ERROR test_mcp_bridge** — не было extras `mcp` (том же pip install).
+4. **1 ERROR test_main_window** — `os.getloadavg` отсутствует на Windows.
+   Фикс: catch AttributeError + RAM через GlobalMemoryStatusEx (ctypes),
+   иначе панель диагностики на ноуте всегда «нет».
+5. **1 ERROR test_app_launcher** — `send_signal(SIGINT)` не поддержан
+   subprocess на Windows. Фикс теста: terminate() на nt, проверка rc=0
+   только на POSIX (app на proactor-цикле без add_signal_handler).
+6. **test_audio ms/latency > 0.0** — FakeBackend мгновенный, round() даёт
+   0.0 на быстрой машине. Фикс: >= 0.0.
+
+**Итог: ноут 339 tests OK (skipped=7); сервер 339 tests OK (skipped=4).**
+
+Грабли приёмки:
+- Тесты запускать НЕ из SSH-сессии: session 0 + tkinter-тесты = обрыв
+  процесса без summary. Надёжный путь — запланированная задача
+  (Register-ScheduledTask, InteractiveToken) или SSH без пайпа.
+- schtasks /create + /run после перезагрузки зависает в Queued —
+  только Register-ScheduledTask через PowerShell.
+- Батники с кириллическим путём (профиль «Артём») в CP866 ломаются —
+  использовать short-path 12C2~1.
