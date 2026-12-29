@@ -26,12 +26,12 @@ jobs:
         shell: bash
         run: |
           set -u
-          esc() { python3 -c "import sys;print(sys.stdin.buffer.read().decode('utf-8','replace')[-4000:].replace('%','%25').replace(chr(13),'%0D').replace(chr(10),'%0A'))"; }
-          if xvfb-run -a -s "-screen 0 1920x1080x24" python -m unittest discover -s tests -v > test.log 2>&1; then
+          esc() { python3 -c "import sys;print(sys.stdin.buffer.read().decode('utf-8','replace')[-16000:].replace('%','%25').replace(chr(13),'%0D').replace(chr(10),'%0A'))"; }
+          if xvfb-run -a -s "-screen 0 1920x1080x24" python -X faulthandler -u -m unittest discover -s tests -v > test.log 2>&1; then
             echo "TESTS OK"; tail -n 3 test.log; exit 0
           fi
           echo "exit!=0; log bytes: $(wc -c < test.log)"
-          echo "::error title=CI-LOG-TAIL::$(tail -c 4000 test.log | esc)"
+          echo "::error title=CI-LOG-TAIL::$(tail -c 16000 test.log | esc)"
           grep -E "^(FAIL|ERROR):" test.log | head -20 > fails.txt || true
           while IFS= read -r t; do
             echo "::error title=CI-FAIL::${t}$(printf '\n' | esc)$(grep -A 30 -F "$t" test.log | head -n 31 | esc)"
@@ -42,8 +42,8 @@ jobs:
         shell: bash
         run: |
           set -u
-          esc() { python3 -c "import sys;print(sys.stdin.buffer.read().decode('utf-8','replace')[-4000:].replace('%','%25').replace(chr(13),'%0D').replace(chr(10),'%0A'))"; }
-          if python -m unittest discover -s tests -v > test.log 2>&1; then
+          esc() { python3 -c "import sys;print(sys.stdin.buffer.read().decode('utf-8','replace')[-16000:].replace('%','%25').replace(chr(13),'%0D').replace(chr(10),'%0A'))"; }
+          if python -X faulthandler -u -m unittest discover -s tests -v > test.log 2>&1; then
             echo "TESTS OK"; tail -n 3 test.log; exit 0
           fi
           echo "exit!=0; log bytes: $(wc -c < test.log)"
