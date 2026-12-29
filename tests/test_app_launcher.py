@@ -82,6 +82,12 @@ class AppLauncherGateTests(unittest.TestCase):
         self.assertIn("--mock", proc.stdout)
 
     def test_unsupported_host_fails_with_clear_text(self):
+        if os.name == "nt":
+            # The gate is about headless LINUX: on Windows runners the app
+            # has a real session and keeps serving, so it never "fails with
+            # clear text" — that behaviour is not applicable here (CI saw a
+            # 60s timeout instead).
+            self.skipTest("headless-host gate is Linux-only")
         env = dict(os.environ)
         env.pop("DISPLAY", None)
         env.pop("WAYLAND_DISPLAY", None)

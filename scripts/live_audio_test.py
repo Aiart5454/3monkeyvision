@@ -103,9 +103,12 @@ def main() -> int:
 
     transcripts = [e for e in events if e.event == EventType.SPEECH_TRANSCRIPT]
     detected = [e for e in events if e.event == EventType.SPEECH_DETECTED]
+    # total_s can round to 0.0 on fast machines with tiny fixtures (stub
+    # backend + <1 s wav): guard the realtime ratio instead of dividing.
+    ratio = dur_s / total_s if total_s > 0 else float("inf")
     print(f"\nevents: detected={len(detected)} transcripts={len(transcripts)} "
           f"wall={total_s:.2f} s for {dur_s:.1f} s audio "
-          f"({dur_s/total_s:.1f}x realtime)")
+          f"({ratio:.1f}x realtime)")
     for e in transcripts:
         d = e.data
         print(f"  [{d.get('latency_ms')} ms wall | {d.get('cpu_ms')} ms cpu] "
@@ -135,7 +138,7 @@ def main() -> int:
         print(f"\nP2-3_ACCEPTANCE_OK: {len(transcripts)} transcript(s), "
               f"max latency {st['latency_ms_max']} ms, "
               f"max cpu {st['cpu_ms_max']} ms, "
-              f"{dur_s/total_s:.1f}x realtime")
+              f"{ratio:.1f}x realtime")
     else:
         print("\nP2-3_ACCEPTANCE_FAIL")
     return 0 if ok else 1

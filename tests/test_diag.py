@@ -14,35 +14,37 @@ NONE = "нет данных"
 
 
 class LoadTextTests(unittest.TestCase):
+    # create=True: Windows has no os.getloadavg at all, so mock.patch would
+    # raise AttributeError before the test even starts (CI windows cells).
     def test_missing_getloadavg_shows_unavailable(self):
         # Windows has no os.getloadavg -> the lookup raises AttributeError
         with mock.patch("threemonkey.host.diag.os.getloadavg",
-                        side_effect=AttributeError):
+                        side_effect=AttributeError, create=True):
             self.assertEqual(load_text(NONE), NONE)
 
     def test_oserror_shows_unavailable(self):
         with mock.patch("threemonkey.host.diag.os.getloadavg",
-                        side_effect=OSError):
+                        side_effect=OSError, create=True):
             self.assertEqual(load_text(NONE), NONE)
 
     def test_nan_shows_unavailable(self):
         with mock.patch("threemonkey.host.diag.os.getloadavg",
-                        return_value=(float("nan"), 0.0, 0.0)):
+                        return_value=(float("nan"), 0.0, 0.0), create=True):
             self.assertEqual(load_text(NONE), NONE)
 
     def test_inf_shows_unavailable(self):
         with mock.patch("threemonkey.host.diag.os.getloadavg",
-                        return_value=(float("inf"), 0.0, 0.0)):
+                        return_value=(float("inf"), 0.0, 0.0), create=True):
             self.assertEqual(load_text(NONE), NONE)
 
     def test_zero_load_is_rendered_not_dropped(self):
         with mock.patch("threemonkey.host.diag.os.getloadavg",
-                        return_value=(0.0, 0.0, 0.0)):
+                        return_value=(0.0, 0.0, 0.0), create=True):
             self.assertEqual(load_text(NONE), "0.00")
 
     def test_normal_load_two_decimals(self):
         with mock.patch("threemonkey.host.diag.os.getloadavg",
-                        return_value=(1.5, 2.0, 3.0)):
+                        return_value=(1.5, 2.0, 3.0), create=True):
             self.assertEqual(load_text(NONE), "1.50")
 
 
