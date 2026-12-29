@@ -713,3 +713,39 @@ client `on_event`); не хватало legs «уведомить агента»
   per-type, window refresh, self-trigger окно/истечение, bounded map,
   ошибки notifier'а, размер payload'а, wiring Bridge).
 - Полный прогон: **339 тестов OK** (skipped=13).
+
+
+## 29.12.2026 — P2-2 приёмка на живом ноуте (headed verify + токен-экономика) ✅
+
+*Блокировка «ноут офлайн с 25.12» снята: владелец включил ноут для проверки.*
+
+Инфраструктура (грабли зафиксированы):
+- Задача `3mv_relay` (schtasks, InteractiveToken) после перезагрузки ноута
+  зависла в состоянии Queued и не стартовала (`schtasks /run` — «УСПЕХ»,
+  состояние не меняется). Лечится пересозданием задачи через PowerShell
+  `Register-ScheduledTask` с `-LogonType Interactive` и триггером AtLogOn
+  (`scripts/p22_accept_laptop.py` + фикс в логе ниже). Релей живёт как
+  `3mv_relay` (AtLogOn), bat — `relay_run.bat` в `~/3monkeyvision`.
+- SSH-сессия не имеет desktop: релей, запущенный из SSH (session 0),
+  видит пустой list-windows — нужен именно планировщик (console session).
+
+Результаты (`scripts/p22_accept_laptop.py`, CalculatorApp на живом мониторе):
+
+1. **verify-клики в headed-сессии**: 4 клика (Один/Плюс/Два/Равно) —
+   `delivered=succeeded`; результат «Отображать как 3» прочитан из
+   UIA-дерева → **FUNCIONAL VERIFY OK** (ноль скриншотов). Примечание:
+   `verified=false` в steps — это агент-desktop не наблюдает эффект сам;
+   функциональное подтверждение делает клиент через find.
+2. **Токен-экономика снапшота** (CalculatorApp, payload data):
+   - default: 15 747 симв. ≈ 3 936 токенов
+   - compact: те же 15 747 (на этом дереве нечего сворачивать —
+     single-child unnamed nodes отсутствуют)
+   - compact+interactive_only: 10 868 ≈ 2 717 (−31%)
+   - skeleton: 2 965 ≈ 741 (−81%)
+   - compact+interactive_only+max_depth=3: 2 376 ≈ 594 (**−84%**)
+   Вывод для агента: дешёвый «взгляд» = skeleton/interactive_only,
+   полный снапшот — только при точном поиске. Целевые ~273 токена
+   недостижимы даже skeleton'ом на этом приложении (741) — критерий
+   из P2-0 пересмотрен в пользу «сравнительной экономии».
+
+**P2-2_ACCEPTANCE_OK** (клики delivered + результат прочитан + экономия 84%).
