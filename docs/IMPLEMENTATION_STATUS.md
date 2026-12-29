@@ -819,3 +819,33 @@ lease_granted, indicator_visible (6514 px, PNG), move (993,676→480,270), click
 `...\3mv-p2`, Principal `-UserId <current> -LogonType Interactive -RunLevel Limited`,
 `Start-ScheduledTask` → 45 с → `e2e_out.txt` = E2E_WINDOWS OK, LastTaskResult=0.
 Задача `3mv_e2e` оставлена на ноуте (состояние Ready), `probe2` удалена.
+
+## 29.12.2026 — Полный стек live-тестов на живом ноуте: ALL GREEN ✅
+
+Итог прогона на целевом железе (i5-1035G1, 16 GB RAM, Win11, без dGPU):
+
+| Поток | Тест | Результат |
+|---|---|---|
+| Аудио | live_audio_test.py (tiny) | транскрипт корректный; латентность 7.1 с —hardware-предел CPU |
+| Ground | live_ground_test.py | **EXIT=0**: load+warm 12.3 с, инференс ~4.6–4.8 с/запрос |
+| Caption | live_caption_test.py (grounding-v4) | **P2-4_ACCEPTANCE_OK**, lazy-load 16.5 с |
+| Wakeup | live_wakeup_test.py | **P2-5_ACCEPTANCE_OK**: throttle=5, self-suppress=1 |
+| E2E ввод/вывод | e2e_io_windows.py | **E2E_WINDOWS OK** (см. секцию выше) |
+| Юнит-тесты | unittest discover | **339 OK, skipped=7** (после Windows-фиксов 546d3c0) |
+
+Windows-фиксы по ходу (commit 546d3c0 + 74a24f8):
+- `resource`/`getloadavg`/SIGINT/extras/ms-rounding — платформенные фолбэки, не skip'ы.
+- live_audio_test: error-outcome больше не засчитывается как успешный транскрипт
+  (ложный PASS на битом whisper-cli исправлен; проверено ад-hоц dummy-exe).
+
+Планировщик (рабочий рецепт для desktop-тестов):
+- bat в профиле пользователя (не C:\Windows\Temp — ACL), `-LogonType Interactive`,
+  `-RunLevel Limited`, `-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries`
+  (ноут от батареи: дефолтный DisallowStartIfOnBatteries=True тихо глушил запуск —
+  LastTaskResult=1, файл не создавался).
+- Запускать из интерактивной сессии: из SSH-сессии mss BitBlt не работает
+  (session 0 без рабочего стола).
+
+Whisper на целевом железе: tiny 7.1 с, small ~20 с на 11-сек аудио — бюджет P2-3
+(2000 мс) на 4-ядерном CPU без GPU недостижим; задокументировано как hardware-лимит,
+код исправен (транскрипт корректный).
