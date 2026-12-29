@@ -871,3 +871,22 @@ Whisper на целевом железе: tiny 7.1 с, small ~20 с на 11-се
 - **Ground** live_ground_test.py EXIT=0: X 1920x1080, load+warm 5.3 с, инференс 0.67–2.6 с/фразу, боксы правдоподобные ('a button', 'text', 'an icon').
 
 Замечание: live-тесты с моделями запускать deb-venv'ом с чистым PYTHONPATH (в .venv репо нет torch).
+
+
+## 29.12.2026 (вечер) — CI 4/4 GREEN
+
+- **Причина ubuntu SIGABRT (exit 134)** в середине `test_mcp_bridge`: Tk-объекты `MainWindow`
+  из `test_main_window` образуют циклы ссылок; `addCleanup`-замыкание держало `win`, поэтому
+  `gc.collect()` внутри cleanup ничего не собирал. Циклы становились недостижимы позже и их
+  собирал GC рабочего потока (`runtime._analysis_loop` → `cells._ensure`) → финализация
+  Tcl-интерпретатора в чужом потоке → `Tcl_AsyncDelete: async handler deleted by the wrong
+  thread` → abort. Windows зелёный (другая последовательность/тайминг).
+- **Фикс** (`tests/test_main_window.py`): `holder = [win]` → `holder[0].close()`,
+  `holder[0] = None`, `gc.collect()` — все ссылки сброшены ДО сбора, сбор в главном потоке.
+  Проверка: после прогона модуля 0 живых Tk-объектов (было 26).
+- **Почему диагностика не выводила хвост**: GitHub `shell: bash` = `bash -e -o pipefail`;
+  `grep` без совпадений (dmesg-пайплайн) возвращал 1 и обрывал шаг ДО `ci_emit_tail.py`.
+  Все диагностические пайплайны → `|| true`, добавлены короткие аннотации `CI-CRASH` и
+  upload-artifact `test.log` (`if: failure()`).
+- Коммиты: `fb50163` (ci-диагностика), `386bdae` (фикс теста). Прогон 386bdae:
+  ubuntu-24.04 3.11/3.12 + windows-latest 3.11/3.12 — все **success**.
