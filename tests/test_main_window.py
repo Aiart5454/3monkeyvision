@@ -37,13 +37,22 @@ class MainWindowGateTests(unittest.TestCase):
         runtime, _cleanup, _note = build_runtime(mock=True, stop_file=None)
         # ephemeral transport port: tests must never fight over 8765
         win = main_window.MainWindow(runtime, transport_port=0)
-        # Close AND collect on the main thread: tk Variables finalized by a
-        # worker thread's GC abort the process (Tcl_AsyncDelete) — CI saw
-        # this crash inside later mic_capture tests.
+        # Tk objects form reference cycles. If such a cycle is left for a
+        # later GC, whichever thread collects it finalizes the Tcl interpreter
+        # and aborts the process ("Tcl_AsyncDelete: async handler deleted by
+        # the wrong thread" — ubuntu CI died this way inside a worker thread's
+        # GC). So drop EVERY reference and collect right here, on the main
+        # thread that created the interpreter. The holder is used because a
+        # closure over `win` itself would keep the window alive during
+        # gc.collect() and defeat the whole thing.
+        holder = [win]
+
         def _cleanup_win():
-            win.close()
             import gc
+            holder[0].close()
+            holder[0] = None
             gc.collect()
+
         self.addCleanup(_cleanup_win)
         return win
 
