@@ -849,3 +849,25 @@ Windows-фиксы по ходу (commit 546d3c0 + 74a24f8):
 Whisper на целевом железе: tiny 7.1 с, small ~20 с на 11-сек аудио — бюджет P2-3
 (2000 мс) на 4-ядерном CPU без GPU недостижим; задокументировано как hardware-лимит,
 код исправен (транскрипт корректный).
+
+## 29.12.2026 — Пакет fixes.zip: задачи A–G ✅
+
+Входящий zip (`3monkeyvision-fixes.zip`) — 7 задач. Статус:
+
+| Задача | Что | Коммит |
+|---|---|---|
+| A | аудио-очередь: сериализация, bounded | 90717d4 |
+| B | live-тест аудио | c460714 |
+| C | mic_capture + тесты | 1f92c7a |
+| E | caption: lossless-очередь OrderedDict+versions, stale-guard, упорядоченный stop, кламп max_new_tokens 1..499, реальный токен-счёт из генерации | fe40bad |
+| F | диагностика: load_text/ram_text в threemonkey/host/diag.py (без Tk), Windows — локализованный «нет данных» вместо «nan», BOOL GlobalMemoryStatusEx проверяется до чтения структуры; 11 headless-тестов (tests/test_diag.py) | bcfa4eb |
+| G | CI: .github/workflows/ci.yml (ubuntu-24.04 + windows-latest, py 3.11/3.12, xvfb + python3-tk; extras app/mcp/pointer/tls/audio-test все присутствуют в pyproject) | 1fa02c3 |
+
+Юнит: **377 тестов OK (skipped=13)** после F.
+
+Живые прогоны (реальные модели, deb-venv `/usr/lib/3monkey-vision/venv`):
+- **Caption** P2-4_ACCEPTANCE_OK: реальный токен-счёт 23 (cap 96); описания по-русски осмысленные. Баг исправлен: Florence-2 encoder-decoder — `generate` возвращает только новые декодер-токены, старый код вычислял cap отрицательным (cap -567).
+- **Audio** P2-3_ACCEPTANCE_OK: whisper-cli найден, транскрипт корректный, 18.2x realtime, max latency 596 мс (на EVO-X2 бюджет 2 с выполнен, в отличие от ноутбука).
+- **Ground** live_ground_test.py EXIT=0: X 1920x1080, load+warm 5.3 с, инференс 0.67–2.6 с/фразу, боксы правдоподобные ('a button', 'text', 'an icon').
+
+Замечание: live-тесты с моделями запускать deb-venv'ом с чистым PYTHONPATH (в .venv репо нет torch).
