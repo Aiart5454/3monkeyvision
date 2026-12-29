@@ -4,7 +4,7 @@
 ; Unsigned preview until the owner decides on signing.
 
 #define MyAppName "3monkey_vision"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "1.0.0"
 #define MyAppExeName "3monkey_vision.exe"
 
 [Setup]

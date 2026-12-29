@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "threemonkey-vision"
-version = "0.1.0"
+version = "1.0.0"
 description = "Local AI desktop perception: typed protocol contracts, state reducer, mock desktop (T1 skeleton)"
 requires-python = ">=3.11"
 dependencies = []
