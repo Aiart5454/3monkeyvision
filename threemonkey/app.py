@@ -92,6 +92,10 @@ def build_runtime(mock: bool, stop_file: Path | None):
     capture, pointer, gate, hotkey = factory.make_stack(
         stop_file=stop_file, indicator=ind)
 
+    # Lane cleanup hooks (auto-labeler, captioner, ...). build_runtime
+    # returns them alongside the base cleanup(); main() calls each.
+    lane_cleanup: list = []
+
     def cleanup() -> None:
         for fn in (hotkey and hotkey.stop, gate.stop,
                    pointer.close, capture.close, ind.close):
@@ -151,7 +155,7 @@ def build_runtime(mock: bool, stop_file: Path | None):
                                       batch=cfg.grounding.auto_batch)
                 runtime.auto_labeler = labeler
                 labeler.start()
-                cleanup.append(labeler.stop)
+                lane_cleanup.append(labeler.stop)
                 grounding_note += "; auto-label: on"
         except Exception as exc:  # noqa: BLE001 - honest degradation
             grounding_note = f"; grounding DISABLED: {type(exc).__name__}: {exc}"
@@ -208,10 +212,56 @@ def build_runtime(mock: bool, stop_file: Path | None):
                               f", {backend.threads}t)")
         except Exception as exc:  # noqa: BLE001 - honest degradation
             audio_note = f"; audio DISABLED: {type(exc).__name__}: {exc}"
+
+    # P2-4 caption lane (SPEC_P2 §3 L2): opt-in via THREEMONKEY_VLM=1.
+    # Reuses the SAME Florence-2 checkpoint as grounding (no extra
+    # weights); descriptions of changed cells, capped < 500 tokens.
+    vlm_note = ""
+    if os.environ.get("THREEMONKEY_VLM", "").strip() == "1":
+        try:
+            from .host.caption import CaptionService
+            from .protocol.events import EventType as _ET
+            vdir = (os.environ.get("THREEMONKEY_VLM_DIR", "").strip()
+                    or os.environ.get("THREEMONKEY_GROUNDING_DIR", "").strip())
+            if not vdir:
+                vlm_note = "; vlm DISABLED: THREEMONKEY_VLM_DIR/_GROUNDING_DIR not set"
+            elif not Path(vdir).is_dir():
+                vlm_note = f"; vlm DISABLED: model dir not found: {vdir}"
+            else:
+                from .pointer.backend import Florence2Backend
+                ccfg = cfg.caption
+                backend = Florence2Backend(
+                    model_dir=vdir,
+                    device=(os.environ.get("THREEMONKEY_GROUNDING_DEVICE", "").strip()
+                            or "cpu"))
+
+                def _on_caption(payload):
+                    if payload.get("error"):
+                        runtime._emit(_ET.ERROR_DETECTED, 0,
+                                      {"source_lane": "caption",
+                                       "message": payload["error"]})
+                        return
+                    runtime._emit(_ET.CELL_DESCRIBED, 0, dict(payload))
+
+                runtime.captioner = CaptionService(
+                    backend,
+                    cooldown_s=float(os.environ.get("THREEMONKEY_VLM_COOLDOWN", "")
+                                     or ccfg.cooldown_s),
+                    batch=int(os.environ.get("THREEMONKEY_VLM_BATCH", "")
+                              or ccfg.batch),
+                    max_tokens=min(int(os.environ.get("THREEMONKEY_VLM_MAX_TOKENS", "")
+                                       or ccfg.max_tokens), 500),
+                    emit=_on_caption)
+                runtime.captioner.start()
+                lane_cleanup.append(runtime.captioner.stop)
+                vlm_note = f"; vlm: Florence-2 captions ({Path(vdir).name})"
+        except Exception as exc:  # noqa: BLE001 - honest degradation
+            vlm_note = f"; vlm DISABLED: {type(exc).__name__}: {exc}"
     note = (("real capture; observing only" if motor is None
              else "real capture; control lane active")
-            + control_note + ind_note + ocr_note + grounding_note + audio_note)
-    return runtime, [cleanup], note
+            + control_note + ind_note + ocr_note + grounding_note + audio_note
+            + vlm_note)
+    return runtime, [cleanup, *lane_cleanup], note
 
 
 async def run(argv: list[str] | None = None) -> int:

@@ -101,6 +101,8 @@ class HostRuntime:
         self.auto_labeler: AutoLabeler | None = None
         # P2-3 audio lane (host/audio.py); None = off (lightweight mode).
         self.audio = None
+        # P2-4 VLM cell-description lane (host/caption.py); None = off.
+        self.captioner = None
         # Grounding refinements as a HOST-SIDE overlay: scene_id ->
         # (refined Bounds, source key tuple). The tracker keeps raw
         # geometry so the next observation cannot clobber a refinement,
@@ -637,11 +639,52 @@ class HostRuntime:
         if self.auto_labeler is not None and self._pipeline is not None:
             # S2: queue auto-refine for changed labeled elements (non-blocking).
             self.auto_labeler.note_scene(self._pipeline.tracker.boxes, img)
+        if self.captioner is not None:
+            # P2-4: queue VLM descriptions for changed cells. The crop is
+            # encoded HERE (analysis thread owns the frame); the worker only
+            # sees owned jpeg bytes (non-blocking contract, like auto_label).
+            cell_events = [e for e in result.events
+                           if e.get("event") == "cell_changed"]
+            if cell_events:
+                self.captioner.note_cells(cell_events,
+                                          self._make_cell_crop_fn(img))
         if self._refinements and self._pipeline is not None:
             # Drop overlays for elements the tracker no longer knows.
             alive = self._pipeline.tracker.boxes
             for sid in [k for k in self._refinements if k not in alive]:
                 del self._refinements[sid]
+
+    def _make_cell_crop_fn(self, img):
+        """Build the crop callback for the caption lane (P2-4).
+
+        Bounds come from cell events as dicts {x, y, width, height} in
+        physical pixels. The crop is encoded to JPEG on the analysis
+        thread (it owns the frame) so the caption worker only handles
+        owned bytes. Bad bounds or encode failure -> None (skip, honest).
+        """
+        h_img, w_img = img.shape[:2]
+
+        def crop(bounds: dict):
+            try:
+                x = max(0, int(bounds.get("x", 0)))
+                y = max(0, int(bounds.get("y", 0)))
+                w = min(int(bounds.get("width", 0)), w_img - x)
+                h = min(int(bounds.get("height", 0)), h_img - y)
+            except (TypeError, ValueError):
+                return None
+            if w < 8 or h < 8:  # too small to describe meaningfully
+                return None
+            crop_img = img[y:y + h, x:x + w]
+            if crop_img.size == 0:
+                return None
+            try:
+                import cv2
+                ok, buf = cv2.imencode(".jpg", crop_img)
+                return buf.tobytes() if ok else None
+            except Exception:  # noqa: BLE001 - cv2 missing -> skip lane
+                return None
+
+        return crop
 
     def _build_scene_view(self, displays) -> SceneView:
         tracker = self._pipeline.tracker if self._pipeline else None
@@ -883,6 +926,8 @@ class HostRuntime:
                            if self.auto_labeler is not None else None),
             "audio": (self.audio.stats_snapshot()
                       if getattr(self, "audio", None) is not None else None),
+            "caption": (self.captioner.stats_snapshot()
+                        if getattr(self, "captioner", None) is not None else None),
             "errors": list(self._stats["errors"][-5:]),
             "motor": dict(self.executor.stats) if self.executor else None,
         }

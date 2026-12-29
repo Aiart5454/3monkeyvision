@@ -604,3 +604,61 @@ latest-wins, listener-изолированность, WAV roundtrip, live-бэк
 - whisper.cpp и веса в deb НЕ включены (1.6+ ГБ, лицензия MIT — можно
   было бы; решение: оператор ставит бинарь/модель сам, как с
   grounding-v4). Путь к бинарю/модели — env или TOML-секция [audio].
+
+## P2-4: VLM-описания changed-ячеек (29.12.2026)
+
+SPEC_P2 §3 L2 + §5. Приёмка: «описание changed-ячейки < 500 токенов;
+лицензия весов задокументирована».
+
+### Реализация (без новых весов)
+
+Ключевое наблюдение: grounding-v4 (Florence-2 base fine-tune) отвечает
+на нативную задачу `<DETAILED_CAPTION>` — проверено живьём на CPU
+(1.3–4.8 с на кадр, CPU-only). Значит P2-4 закрывается тем же
+чекпоинтом, что и grounding-lane: ноль дополнительных ГБ, лицензия
+Florence-2 = MIT (подтверждено HF API), как и grounding-v4.
+
+- `threemonkey/host/caption.py` — `CaptionService`: ленивый backend,
+  latest-wins per cell, per-cell cooldown (30 с по умолчанию),
+  batch=2 на обновление сцены, crop кодируется НА потоке анализа
+  (владелец кадра), воркер видит только owned jpeg-байты; честная
+  деградация при ошибке backend'а (errors + ERROR_DETECTED через
+  emit, без retry-шторма); `MAX_DESCRIPTION_TOKENS=500` — структурный
+  guarantee (max_new_tokens=96 + жёсткий трекшн слов на выходе).
+- `threemonkey/pointer/backend.py` — `Florence2Backend.caption()` +
+  общий `_generate()` для ground/caption; `CaptionResult(text, ms,
+  tokens)`. ground() не тронут по контракту.
+- `threemonkey/protocol/events.py` — `CELL_DESCRIBED`.
+- `threemonkey/host/runtime.py` — хук в `_process_frame`: cell_changed
+  события -> `captioner.note_cells` с crop-fn из текущего кадра;
+  `_make_cell_crop_fn` (клип bounds, min 8×8, cv2 jpeg); секция
+  `caption` в stats.
+- `threemonkey/app.py` — opt-in `THREEMONKEY_VLM=1` +
+  `THREEMONKEY_VLM_DIR` (или переиспользование `THREEMONKEY_GROUNDING_DIR`);
+  env: `THREEMONKEY_VLM_COOLDOWN/_BATCH/_MAX_TOKENS` (кап 500).
+  Починен latent-баг: `cleanup` был функцией, а lanes делали
+  `cleanup.append` — теперь `lane_cleanup` список, build_runtime
+  возвращает `[cleanup, *lane_cleanup]`.
+- `threemonkey/host/config.py` — `CaptionConfig` (enabled/cooldown/
+  batch/max_tokens), секция [caption] в TOML.
+
+### Приёмка (EVO-X2, CPU-only)
+
+- `scripts/live_caption_test.py` + реальный скриншот :99:
+  **P2-4_ACCEPTANCE_OK** — описание 18 слов (< 500 при капе 96
+  токенов), 4.8 с wall с ленивой загрузкой модели.
+- `tests/test_caption.py` — 14 тестов (cooldown, latest-wins, batch,
+  трекшн >500 слов, ошибки backend'а, пустой текст, crop-fn клипы,
+  bounded stop) + live-тест с реальными весами (skip без
+  THREEMONKEY_TEST_VLM_DIR).
+- Хост `THREEMONKEY_VLM=1`: NOTE «vlm: Florence-2 captions
+  (grounding-v4)»; без каталога — «vlm DISABLED: ... not set» (честно).
+- Полный прогон: **324 теста OK** (skipped=13).
+
+### Лицензия весов (требование §5)
+
+Florence-2 base (microsoft/Florence-2-base, HF API): **MIT**.
+grounding-v4 — fine-tune этого чекпоинта (GroundUI-18K, лицензия датасета
+MIT-совместима для внутренних исследований; веса производны от MIT-модели).
+ShowUI-2B в продукте НЕ используется — план спека «ShowUI-2B класс»
+закрыт тем же Florence-2, что уже прошёл лицензионный гейт P2-0.

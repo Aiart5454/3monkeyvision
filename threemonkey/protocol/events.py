@@ -34,6 +34,8 @@ class EventType(str, Enum):
     # P2-3 audio lane (SPEC_P2 §3 L3): speech -> text events
     SPEECH_DETECTED = "speech_detected"
     SPEECH_TRANSCRIPT = "speech_transcript"
+    # P2-4 VLM cell descriptions (SPEC_P2 §3 L2): changed-cell caption
+    CELL_DESCRIBED = "cell_described"
 
 
 @dataclass(frozen=True)

@@ -93,6 +93,19 @@ class GroundingConfig:
 
 
 @dataclass
+class CaptionConfig:
+    """P2-4 VLM cell-description lane (SPEC_P2 §3 L2, §5).
+
+    Uses the SAME Florence-2 checkpoint as grounding-v4 (no extra
+    weights); token cap is structural (< 500). Disabled by default.
+    """
+    enabled: bool = False
+    cooldown_s: float = 30.0   # per-cell re-description cooldown
+    batch: int = 2             # bounded descriptions per scene update
+    max_tokens: int = 96       # hard cap; never above MAX_DESCRIPTION_TOKENS
+
+
+@dataclass
 class AudioConfig:
     """P2-3 audio/hearing lane (SPEC_P2 §3 L3, §5).
 
@@ -125,6 +138,7 @@ class HostConfig:
     resources: ResourcesConfig = field(default_factory=ResourcesConfig)
     grounding: GroundingConfig = field(default_factory=GroundingConfig)
     audio: AudioConfig = field(default_factory=AudioConfig)
+    caption: CaptionConfig = field(default_factory=CaptionConfig)
     device_id: str = "3mv-host"
     lease_seconds: float = 60.0  # control lease lifetime; must be renewed
 
@@ -139,6 +153,7 @@ class HostConfig:
         "resources": ResourcesConfig,
         "grounding": GroundingConfig,
         "audio": AudioConfig,
+        "caption": CaptionConfig,
     }
 
     @classmethod

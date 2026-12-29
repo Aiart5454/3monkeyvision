@@ -139,7 +139,7 @@ class EventTests(unittest.TestCase):
                     "loading_started", "loading_finished", "dialog_opened",
                     "error_detected", "action_completed", "permission_revoked",
                     "human_takeover", "connection_lost", "resync_required",
-                    "speech_detected", "speech_transcript"}
+                    "speech_detected", "speech_transcript", "cell_described"}
         self.assertEqual({e.value for e in EventType}, expected)
 
     def test_make(self):

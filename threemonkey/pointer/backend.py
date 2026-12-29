@@ -19,12 +19,27 @@ from typing import Any
 
 LOC_RE = re.compile(r"<loc_(\d+)>")
 
+# P2-4 caption task: DETAILED_CAPTION gives a compact description; the
+# grounding-v4 checkpoint (Florence-2 base fine-tune) answers it natively.
+CAPTION_TASK = "<DETAILED_CAPTION>"
+# Acceptance (SPEC_P2 §5): a changed-cell description stays < 500 tokens.
+# max_new_tokens=96 makes that a structural guarantee, not a hope.
+CAPTION_MAX_NEW_TOKENS = 96
+
 
 @dataclass(frozen=True)
 class GroundingResult:
     box: tuple[float, float, float, float]  # x1, y1, x2, y2 normalized 0..1
     text: str
     ms: float
+
+
+@dataclass(frozen=True)
+class CaptionResult:
+    """P2-4: short VLM description of one image region."""
+    text: str
+    ms: float
+    tokens: int  # max_new_tokens cap — structural "< 500" guarantee
 
 
 class Florence2Backend:
@@ -61,6 +76,37 @@ class Florence2Backend:
         Returns GroundingResult with the normalized box, or None when the
         model produced no loc tokens (nothing found / refusal-ish output).
         """
+        gen, ms = self._generate(jpeg, instruction, self.max_new_tokens)
+        txt = gen
+        nums = [int(x) for x in LOC_RE.findall(txt)]
+        if len(nums) < 4:
+            return None
+        x1, y1, x2, y2 = (max(0.0, min(1.0, v / 1000.0)) for v in nums[:4])
+        if x2 < x1:
+            x1, x2 = x2, x1
+        if y2 < y1:
+            y1, y2 = y2, y1
+        return GroundingResult(box=(x1, y1, x2, y2), text=txt.strip(), ms=ms)
+
+    def caption(self, jpeg: bytes, max_new_tokens: int | None = None) -> CaptionResult:
+        """P2-4 VLM fallback: describe a cell crop as short text.
+
+        Uses the SAME checkpoint as the grounding lane (Florence-2 base
+        fine-tune answers the native <DETAILED_CAPTION> task) — no extra
+        weights, no extra VRAM. Token count is capped structurally
+        (CAPTION_MAX_NEW_TOKENS) so a description is always < 500 tokens.
+        Lazy: loads the model on first call, like ground().
+        """
+        ntok = max_new_tokens or CAPTION_MAX_NEW_TOKENS
+        txt, ms = self._generate(jpeg, CAPTION_TASK, ntok)
+        # strip Florence-2 control tokens the decoder emits around text
+        clean = re.sub(r"</?s>", "", txt)
+        clean = re.sub(r"<[^>]+>", "", clean).strip()
+        return CaptionResult(text=clean, ms=ms, tokens=ntok)
+
+    def _generate(self, jpeg: bytes, prompt: str,
+                  max_new_tokens: int) -> tuple[str, float]:
+        """Shared greedy-generate path: returns (decoded_text, ms)."""
         if self._model is None:
             self.warm()
         from PIL import Image
@@ -68,14 +114,14 @@ class Florence2Backend:
         torch = self._torch
         t0 = time.monotonic()
         img = Image.open(io.BytesIO(jpeg)).convert("RGB")
-        inputs = self._proc(text=instruction, images=img, return_tensors="pt")
+        inputs = self._proc(text=prompt, images=img, return_tensors="pt")
         pixel_values = inputs.pop("pixel_values", None)
         input_ids = inputs["input_ids"].to(self.device)
         attention_mask = inputs["attention_mask"].to(self.device)
         gen_kwargs: dict = {
             "input_ids": input_ids,
             "attention_mask": attention_mask,
-            "max_new_tokens": self.max_new_tokens,
+            "max_new_tokens": max_new_tokens,
             "do_sample": False,
         }
         if pixel_values is not None:
@@ -87,13 +133,4 @@ class Florence2Backend:
             else:
                 gen = self._model.generate(**gen_kwargs)
         txt = self._proc.batch_decode(gen, skip_special_tokens=False)[0]
-        ms = (time.monotonic() - t0) * 1000.0
-        nums = [int(x) for x in LOC_RE.findall(txt)]
-        if len(nums) < 4:
-            return None
-        x1, y1, x2, y2 = (max(0.0, min(1.0, v / 1000.0)) for v in nums[:4])
-        if x2 < x1:
-            x1, x2 = x2, x1
-        if y2 < y1:
-            y1, y2 = y2, y1
-        return GroundingResult(box=(x1, y1, x2, y2), text=txt.strip(), ms=ms)
+        return txt, (time.monotonic() - t0) * 1000.0
