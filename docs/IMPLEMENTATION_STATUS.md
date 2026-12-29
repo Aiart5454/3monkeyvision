@@ -590,3 +590,17 @@ latest-wins, listener-изолированность, WAV roundtrip, live-бэк
 Микрофонного железа на EVO-X2 нет (arecord: карт нет) — стриминг с
 микрофона приёмке не мешает: сегментный контракт и live-тест на реальной
 речи закрыты; проверка на ноуте — вместе с P2-2 (ноут офлайн).
+
+### Deb с P2-3 (29.12.2026)
+
+- `dist/3monkey_vision-linux-amd64.deb` (132 МБ) пересобран: payload
+  содержит `host/audio.py` + `SPEECH_TRANSCRIPT` в events.py,
+  без `__pycache__` (проверено dpkg-deb -x).
+- Переустановка `apt install --reinstall` — OK.
+- E2E-канон из нейтрального cwd с `env -u PYTHONPATH` — **E2E_OK**.
+- Установленный `/usr/bin/3monkey-vision-host` с `THREEMONKEY_AUDIO=1`
+  (внешние whisper-cli + ggml-small): NOTE «audio: whisper.cpp
+  (ggml-small.bin, 2t)» — lane работает из продукта.
+- whisper.cpp и веса в deb НЕ включены (1.6+ ГБ, лицензия MIT — можно
+  было бы; решение: оператор ставит бинарь/модель сам, как с
+  grounding-v4). Путь к бинарю/модели — env или TOML-секция [audio].
