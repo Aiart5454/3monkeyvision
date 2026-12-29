@@ -890,3 +890,21 @@ Whisper на целевом железе: tiny 7.1 с, small ~20 с на 11-се
   upload-artifact `test.log` (`if: failure()`).
 - Коммиты: `fb50163` (ci-диагностика), `386bdae` (фикс теста). Прогон 386bdae:
   ubuntu-24.04 3.11/3.12 + windows-latest 3.11/3.12 — все **success**.
+
+## Release v1.0.0 (29.12.2026)
+
+- Версия поднята до 1.0.0 (pyproject + Inno Setup), commit релизный.
+- CI: 4/4 success (ubuntu 3.11/3.12 + windows 3.11/3.12) — ubuntu SIGABRT
+  закрыт (386bdae: циклссы Tk-объектов finalize'ились GC воркер-потока),
+  диагностика CI исправлена (fb50163).
+- Локально: suite 377 тестов OK (skipped=4), 26.7 c, пик RAM 222 МБ.
+- Артефакты (подписаны SHA256SUMS-v1.0.0.txt):
+  - 3monkey_vision-linux-amd64.deb — self-contained venv (python 3.12,
+    rapidocr+PP-OCRv5 eslav, onnxruntime, mcp, cryptography), 132 МБ,
+    sha256 88d8da4b52f79728976804fbd8c40ecf50fba64783374b62cbba12df70db19c6
+  - 3monkey_vision-win-x64-setup.exe — Inno Setup, сборка на ноутбуке
+    (task 3mv_build, дерево синхронизировано с main), smoke host+bridge OK,
+    136 МБ, sha256 10ba0a63968aa24e04e79217e466d1b526ccaf76f65424ca45a1f0677cf2e48b
+- Ограничения релиза: пакеты не подписаны; whisper-cli не бандлится
+  (аудио-lane требует установки); Florence-2 веса не включены (лицензия
+  не подтверждена); P2-6 (Photoshop-тест) отложен — нет Photoshop на ноуте.
