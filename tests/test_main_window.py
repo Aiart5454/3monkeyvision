@@ -37,7 +37,14 @@ class MainWindowGateTests(unittest.TestCase):
         runtime, _cleanup, _note = build_runtime(mock=True, stop_file=None)
         # ephemeral transport port: tests must never fight over 8765
         win = main_window.MainWindow(runtime, transport_port=0)
-        self.addCleanup(win.close)
+        # Close AND collect on the main thread: tk Variables finalized by a
+        # worker thread's GC abort the process (Tcl_AsyncDelete) — CI saw
+        # this crash inside later mic_capture tests.
+        def _cleanup_win():
+            win.close()
+            import gc
+            gc.collect()
+        self.addCleanup(_cleanup_win)
         return win
 
     def test_six_tabs_and_status_cycle(self):

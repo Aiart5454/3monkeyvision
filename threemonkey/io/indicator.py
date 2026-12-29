@@ -104,7 +104,17 @@ class Indicator:
 
         root.after(50, poll)
         self._ready.set()
-        root.mainloop()
+        try:
+            root.mainloop()
+        finally:
+            # Destroy on the thread that created the interpreter: a Tcl
+            # interpreter finalized (or its Variables GC'd) from another
+            # thread aborts the process ("Tcl_AsyncDelete: async handler
+            # deleted by the wrong thread"). Seen in CI on the mic tests.
+            try:
+                root.destroy()
+            except Exception:  # noqa: BLE001
+                pass
 
 
 class NullIndicator:

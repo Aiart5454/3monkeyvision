@@ -631,7 +631,21 @@ class MainWindow(tk.Tk):
             self.runtime.shutdown()
         except Exception:
             pass
+        # Drop tkinter object references BEFORE tearing down the interpreter:
+        # Variables/Widgets finalized later by a worker thread's GC abort the
+        # whole process ("Tcl_AsyncDelete: async handler deleted by the wrong
+        # thread" — seen in the CI matrix on ubuntu-3.11/windows). Collecting
+        # here keeps finalization on the thread that created the interpreter.
+        import gc
+        for name, val in list(vars(self).items()):
+            if isinstance(val, tk.Variable):
+                setattr(self, name, None)
+        try:
+            self.diag_vars.clear()
+        except Exception:
+            pass
         self.destroy()
+        gc.collect()
 
 
 _TAB_KEY = {}  # tab widget -> i18n key, filled in _build_tabs
