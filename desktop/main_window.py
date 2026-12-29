@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import os
 import socket
 import sys
@@ -25,6 +26,7 @@ from tkinter import ttk
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from threemonkey import __version__
+from threemonkey.host.diag import load_text, ram_text
 from threemonkey.host.runtime import HostRuntime, HostStatus
 
 TEXT = {
@@ -595,44 +597,14 @@ class MainWindow(tk.Tk):
             stats = self.runtime.stats()
         except Exception:
             return
-        try:
-            load = os.getloadavg()[0]
-        except (OSError, AttributeError):
-            # Windows: os.getloadavg отсутствует (P2-3 приёмка на ноуте)
-            load = float("nan")
-        ram = self.t("none")
-        try:
-            with open("/proc/meminfo") as fh:
-                mem = {k.split(":")[0]: int(k.split(":")[1]) for k in
-                       (l.strip() for l in fh) if ":" in k}
-            ram = f"{(mem['MemTotal'] - mem['MemAvailable']) // 1024} / " \
-                  f"{mem['MemTotal'] // 1024} MiB"
-        except Exception:
-            # Windows: GlobalMemoryStatusEx через ctypes (P2-3 приёмка на ноуте)
-            try:
-                import ctypes
-
-                class _MSX(ctypes.Structure):
-                    _fields_ = [("dwLength", ctypes.c_ulong),
-                                ("dwMemoryLoad", ctypes.c_ulong),
-                                ("ullTotalPhys", ctypes.c_ulonglong),
-                                ("ullAvailPhys", ctypes.c_ulonglong),
-                                ("ullTotalPageFile", ctypes.c_ulonglong),
-                                ("ullAvailPageFile", ctypes.c_ulonglong),
-                                ("ullTotalVirtual", ctypes.c_ulonglong),
-                                ("ullAvailVirtual", ctypes.c_ulonglong),
-                                ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
-
-                msx = _MSX()
-                msx.dwLength = ctypes.sizeof(_MSX)
-                ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(msx))
-                gib = 1024 ** 3
-                ram = (f"{(msx.ullTotalPhys - msx.ullAvailPhys) // gib} / "
-                       f"{msx.ullTotalPhys // gib} GiB")
-            except Exception:
-                pass
+        # Task F: Windows shows the localized "unavailable" text instead of
+        # a fake nan; load_text/ram_text work without a window (tested in
+        # tests/test_diag.py). GlobalMemoryStatusEx BOOL is checked before
+        # the struct is read.
+        cpu_text = load_text(self.t("none"))
+        ram = ram_text(self.t("none"))
         vals = {
-            "cpu": f"{load:.2f}",
+            "cpu": cpu_text,
             "ram": ram,
             "fps_cap": stats.get("capture", {}).get("fps_ema", self.t("none")),
             "fps_an": stats.get("analysis", {}).get("fps_ema", self.t("none")),
