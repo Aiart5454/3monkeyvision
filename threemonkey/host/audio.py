@@ -43,6 +43,12 @@ class AudioSegment:
     created_at: float = 0.0
     sample_rate: int = SAMPLE_RATE
 
+    @property
+    def duration_ms(self) -> float:
+        if self.sample_rate <= 0 or len(self.pcm) % 2:
+            raise ValueError("invalid mono PCM16 segment")
+        return len(self.pcm) * 1000.0 / (2 * self.sample_rate)
+
 
 @dataclass
 class AudioOutcome:
@@ -98,8 +104,9 @@ class WhisperCliBackend:
                     f"whisper-cli exit {proc.returncode}: "
                     f"{proc.stderr.decode('utf-8', 'replace')[:200]}")
             out = Path(td) / "out.txt"
-            return (out.read_text(encoding="utf-8", errors="replace").strip()
-                    if out.exists() else "")
+            if not out.is_file():
+                raise RuntimeError("whisper-cli missing output")
+            return out.read_text(encoding="utf-8", errors="replace").strip()
 
 
 def _write_wav(path: Path, pcm: bytes, sample_rate: int) -> None:
@@ -290,6 +297,8 @@ class AudioService:
     def feed(self, pcm: bytes) -> list[AudioOutcome]:
         """Feed raw mic/stream chunks; VAD emits closed segments which are
         transcribed inline. Returns the outcomes (empty while no speech)."""
+        if self.lightweight:
+            return []
         outs: list[AudioOutcome] = []
         for seg_pcm in self._vad.feed(pcm):
             with self._lock:
@@ -302,6 +311,8 @@ class AudioService:
 
     def flush(self) -> list[AudioOutcome]:
         """End-of-stream: transcribe any open VAD segment."""
+        if self.lightweight:
+            return []
         outs: list[AudioOutcome] = []
         for seg_pcm in self._vad.flush():
             with self._lock:
@@ -324,6 +335,7 @@ class AudioService:
         self._stats["segments"] += 1
         cpu_ms = 0.0
         try:
+            duration_ms = segment.duration_ms
             before = self._usage()
             text = self._backend.transcribe(segment.pcm, segment.sample_rate)  # type: ignore[union-attr]
             cpu_ms = _delta_cpu_ms(before, self._usage())
@@ -339,8 +351,7 @@ class AudioService:
             return outcome
         ms = round((self._clock() - t0) * 1000, 1)
         self._stats["transcribed"] += 1
-        self._stats["audio_ms_total"] += (
-            len(segment.pcm) / segment.sample_rate * 2 * 1000)
+        self._stats["audio_ms_total"] += duration_ms
         outcome = AudioOutcome(segment=segment, text=text, ms=ms, cpu_ms=cpu_ms)
         self._record(outcome)
         self._emit(outcome)

@@ -18,7 +18,7 @@ Exit code 0 = acceptance passed.
 from __future__ import annotations
 
 import os
-import struct
+import math
 import sys
 import time
 import wave
@@ -42,16 +42,22 @@ LATENCY_BUDGET_MS = 2000.0
 
 
 def load_wav_mono16k(path: str) -> bytes:
-    with wave.open(path) as wf:
+    import numpy as np
+
+    with wave.open(path, "rb") as wf:
         sr, ch, n = wf.getframerate(), wf.getnchannels(), wf.getnframes()
+        if (ch not in (1, 2) or wf.getsampwidth() != 2 or not n
+                or wf.getcomptype() != "NONE" or not 8000 <= sr <= 192000):
+            raise ValueError("expected nonempty PCM16 mono/stereo WAV, 8–192 kHz")
         pcm = wf.readframes(n)
-    s = struct.unpack(f"<{len(pcm)//2}h", pcm)
-    if ch == 2:
-        s = [(s[2*i] + s[2*i+1]) // 2 for i in range(len(s)//2)]
-    if sr != RATE:  # naive decimation is fine for a smoke test
-        step = sr // RATE
-        s = s[::step]
-    return struct.pack(f"<{len(s)}h", *s)
+    if len(pcm) != n * ch * 2:
+        raise ValueError("truncated WAV")
+    samples = np.frombuffer(pcm, dtype="<i2").reshape(-1, ch).mean(axis=1)
+    if sr != RATE:
+        from scipy.signal import resample_poly
+        g = math.gcd(sr, RATE)
+        samples = resample_poly(samples, RATE // g, sr // g)
+    return np.clip(np.rint(samples), -32768, 32767).astype("<i2").tobytes()
 
 
 def main() -> int:
@@ -78,7 +84,11 @@ def main() -> int:
                        error=out.error)),
     )
 
-    pcm = load_wav_mono16k(WAV)
+    try:
+        pcm = load_wav_mono16k(WAV)
+    except (OSError, EOFError, ValueError, wave.Error, ImportError) as exc:
+        print(f"FAIL: WAV input or dependency: {exc}")
+        return 2
     dur_s = len(pcm) / 2 / RATE
     print(f"audio: {WAV} ({dur_s:.1f} s, 16k mono)")
 
@@ -114,8 +124,11 @@ def main() -> int:
         if d.get("error"):
             print(f"FAIL: transcript errored: {d['error']}")
             ok = False
+        if not str(d.get("text") or "").strip():
+            print("FAIL: empty transcript for speech fixture")
+            ok = False
         lat = d.get("latency_ms", 1e9)
-        if lat >= LATENCY_BUDGET_MS:
+        if not math.isfinite(lat) or not 0 <= lat < LATENCY_BUDGET_MS:
             print(f"FAIL: latency {lat} ms >= {LATENCY_BUDGET_MS} ms budget")
             ok = False
     if ok:

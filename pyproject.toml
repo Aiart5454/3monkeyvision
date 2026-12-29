@@ -13,6 +13,7 @@ dependencies = []
 include = ["threemonkey*"]
 
 [project.optional-dependencies]
+audio-test = ["numpy>=1.26", "scipy>=1.11,<2"]
 # Runtime deps of `python -m threemonkey.app` (host supervisor entry).
 app = ["websockets>=13,<17", "msgpack>=1.0,<2", "numpy>=1.26", "mss>=10,<11"]
 # Only for threemonkey/io (T2/T3 capture + pointer adapters), not for the core.

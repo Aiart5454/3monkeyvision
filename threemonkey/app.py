@@ -186,7 +186,7 @@ def build_runtime(mock: bool, stop_file: Path | None):
                 def _on_speech(segment):
                     runtime._emit(EventType.SPEECH_DETECTED, 0,
                                   {"segment_id": segment.segment_id,
-                                   "audio_ms": round(len(segment.pcm) / 16 / 1000, 1)})
+                                   "audio_ms": round(segment.duration_ms, 1)})
 
                 def _on_transcript(outcome):
                     if outcome.error:
