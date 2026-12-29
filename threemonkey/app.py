@@ -198,7 +198,9 @@ def build_runtime(mock: bool, stop_file: Path | None):
                                   {"segment_id": outcome.segment.segment_id,
                                    "text": outcome.text,
                                    "latency_ms": outcome.ms,
-                                   "cpu_ms": outcome.cpu_ms})
+                                   "cpu_ms": outcome.cpu_ms,
+                                   "cpu_measured": outcome.cpu_measured,
+                                   "e2e_ms": outcome.e2e_ms})
 
                 runtime.audio = AudioService(
                     backend, enabled=True,
@@ -208,8 +210,29 @@ def build_runtime(mock: bool, stop_file: Path | None):
                                   pre_roll_ms=acfg.vad_pre_roll_ms,
                                   max_segment_s=acfg.vad_max_segment_s),
                     on_segment=_on_transcript, on_detected=_on_speech)
+                runtime.audio.start_worker()  # recognition worker (live mode)
                 audio_note = (f"; audio: whisper.cpp ({Path(amodel or acfg.model).name}"
                               f", {backend.threads}t)")
+                # P2-3 task C: microphone capture. THREEMONKEY_AUDIO=1 only
+                # prepares the service; opening the device needs a SEPARATE
+                # explicit local consent (THREEMONKEY_MIC_CAPTURE=1) and the
+                # visible indicator. Default: closed. No remote enable path.
+                if os.environ.get("THREEMONKEY_MIC_CAPTURE", "").strip() == "1":
+                    try:
+                        from .io.mic_capture import LocalConsent, MicCapture
+                        mic = MicCapture(runtime.audio,
+                                         consent=LocalConsent(True),
+                                         indicator=ind)
+                        mic.start()
+                        runtime.mic = mic
+                        lane_cleanup.append(mic.stop)
+                        lane_cleanup.append(runtime.audio.stop)
+                        audio_note += "; mic: capturing (local consent)"
+                    except Exception as mic_exc:  # noqa: BLE001 - honest
+                        audio_note += (f"; mic DISABLED: "
+                                       f"{type(mic_exc).__name__}: {mic_exc}")
+                else:
+                    audio_note += "; mic: closed (THREEMONKEY_MIC_CAPTURE=1 to open)"
         except Exception as exc:  # noqa: BLE001 - honest degradation
             audio_note = f"; audio DISABLED: {type(exc).__name__}: {exc}"
 
