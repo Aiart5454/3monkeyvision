@@ -120,7 +120,8 @@ class AudioServiceTests(unittest.TestCase):
         out = svc.submit(AudioSegment("s1", tone(300)))
         self.assertEqual(out.text, "привет")
         self.assertEqual(out.error, "")
-        self.assertGreater(out.ms, 0.0)
+        # ms >= 0: FakeBackend мгновенный, на Windows round() даёт 0.0
+        self.assertGreaterEqual(out.ms, 0.0)
         self.assertEqual(len(seen), 1)
 
     def test_error_is_honest_not_crash(self):
@@ -156,7 +157,7 @@ class AudioServiceTests(unittest.TestCase):
         st = svc.stats_snapshot()
         self.assertEqual(st["segments"], 1)
         self.assertEqual(st["transcribed"], 1)
-        self.assertGreater(st["latency_ms_max"], 0.0)
+        self.assertGreaterEqual(st["latency_ms_max"], 0.0)
 
     def test_segment_ids_unique_and_ordered(self):
         svc = AudioService(FakeBackend())

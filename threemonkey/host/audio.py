@@ -218,11 +218,17 @@ class EnergyVad:
 
 
 def _child_usage():
-    import resource
+    try:
+        import resource
+    except ImportError:
+        # Windows: модуля resource нет — cpu-статистика потомков недоступна
+        return None
     return resource.getrusage(resource.RUSAGE_CHILDREN)
 
 
 def _delta_cpu_ms(before, after) -> float:
+    if before is None or after is None:
+        return 0.0
     try:
         return round(((after.ru_utime + after.ru_stime)
                       - (before.ru_utime + before.ru_stime)) * 1000.0, 1)

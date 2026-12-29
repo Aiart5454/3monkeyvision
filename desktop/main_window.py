@@ -597,7 +597,8 @@ class MainWindow(tk.Tk):
             return
         try:
             load = os.getloadavg()[0]
-        except OSError:
+        except (OSError, AttributeError):
+            # Windows: os.getloadavg отсутствует (P2-3 приёмка на ноуте)
             load = float("nan")
         ram = self.t("none")
         try:
@@ -607,7 +608,29 @@ class MainWindow(tk.Tk):
             ram = f"{(mem['MemTotal'] - mem['MemAvailable']) // 1024} / " \
                   f"{mem['MemTotal'] // 1024} MiB"
         except Exception:
-            pass
+            # Windows: GlobalMemoryStatusEx через ctypes (P2-3 приёмка на ноуте)
+            try:
+                import ctypes
+
+                class _MSX(ctypes.Structure):
+                    _fields_ = [("dwLength", ctypes.c_ulong),
+                                ("dwMemoryLoad", ctypes.c_ulong),
+                                ("ullTotalPhys", ctypes.c_ulonglong),
+                                ("ullAvailPhys", ctypes.c_ulonglong),
+                                ("ullTotalPageFile", ctypes.c_ulonglong),
+                                ("ullAvailPageFile", ctypes.c_ulonglong),
+                                ("ullTotalVirtual", ctypes.c_ulonglong),
+                                ("ullAvailVirtual", ctypes.c_ulonglong),
+                                ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+                msx = _MSX()
+                msx.dwLength = ctypes.sizeof(_MSX)
+                ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(msx))
+                gib = 1024 ** 3
+                ram = (f"{(msx.ullTotalPhys - msx.ullAvailPhys) // gib} / "
+                       f"{msx.ullTotalPhys // gib} GiB")
+            except Exception:
+                pass
         vals = {
             "cpu": f"{load:.2f}",
             "ram": ram,

@@ -59,13 +59,20 @@ class AppLauncherGateTests(unittest.TestCase):
             asyncio.run(asyncio.wait_for(observe_once(), timeout=25))
         finally:
             if proc.poll() is None:
-                proc.send_signal(signal.SIGINT)
+                if os.name == "nt":
+                    # Windows: SIGINT суб-процессу не доставляется, а app на
+                    # proactor-цикле не имеет add_signal_handler — проверяем
+                    # только что процесс корректно завершается по terminate()
+                    proc.terminate()
+                else:
+                    proc.send_signal(signal.SIGINT)
             try:
                 rc = proc.wait(timeout=15)
             except subprocess.TimeoutExpired:
                 proc.kill()
-                self.fail("launcher did not exit within 15s of SIGINT")
-        self.assertEqual(rc, 0, "launcher must shut down cleanly on SIGINT")
+                self.fail("launcher did not exit within 15s of shutdown signal")
+        if os.name != "nt":
+            self.assertEqual(rc, 0, "launcher must shut down cleanly on SIGINT")
 
     def test_help_exits_zero(self):
         proc = subprocess.run(
