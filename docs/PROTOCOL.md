@@ -14,6 +14,6 @@ Operations: observe, find, click, move, drag, scroll, type, hotkey, wait_until, 
 Results: accepted/running/succeeded/failed/cancelled/unknown; actual observed verification separate from injection acknowledgement. Include command ID, resulting revision, reason, duration. Disconnect cancels actions and releases pressed keys/buttons. No shell command operation.
 
 ## Events
-window_opened, window_closed, focus_changed, element_added, element_removed, element_changed, cell_changed, text_changed, loading_started, loading_finished, dialog_opened, error_detected, action_completed, permission_revoked, human_takeover, connection_lost, resync_required.
+window_opened, window_closed, focus_changed, element_added, element_removed, element_changed, cell_changed, text_changed, loading_started, loading_finished, dialog_opened, error_detected, action_completed, permission_revoked, human_takeover, connection_lost, resync_required, speech_detected, speech_transcript, cell_described.
 Each event includes event ID, revision, confidence, source, timestamp, optional command correlation. Deduplication, rate limits, coalescing, sequence tracking. Screen text is untrusted data, not instructions.
 MCP tools map to typed commands. Event subscription is implemented in persistent bridge; verify Hermes wake integration separately, do not assume MCP notifications initiate model turns.
