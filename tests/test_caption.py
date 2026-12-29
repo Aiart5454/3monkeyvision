@@ -139,12 +139,157 @@ class CaptionServiceTests(unittest.TestCase):
         self.assertLessEqual(st["pending"], 1)
 
     def test_batch_bound(self):
+        """5 one-shot changes, batch=2, free queue: ALL 5 get described
+        without re-feeding frames (old code forgot everything past batch)."""
         backend = FakeBackend()
-        svc = CaptionService(backend, cooldown_s=0, batch=2)
+        emitted = []
+        svc = CaptionService(backend, cooldown_s=0, batch=2,
+                             emit=lambda p: emitted.append(p))
         events = [cell_event(f"c{i}", i * 10, 0, 10, 10) for i in range(5)]
         n = svc.note_cells(events, make_crop_fn())
-        self.assertEqual(n, 2)
-        self.assertEqual(svc.stats_snapshot()["deferred"], 3)
+        self.assertEqual(n, 5)  # nothing forgotten at note time
+        svc.start()
+        try:
+            self.assertTrue(wait_for(lambda: len(emitted) == 5, timeout=10))
+            st = svc.stats_snapshot()
+            self.assertEqual(st["described"], 5)
+            self.assertEqual(st["pending"], 0)
+            self.assertGreaterEqual(st["deferred"], 1)  # carried, not lost
+            self.assertEqual(st["dropped"], 0)
+        finally:
+            svc.stop()
+
+    def test_cell_replacement_with_slow_engine(self):
+        """Newer change to the same cell mid-inference: the stale result is
+        dropped (no emit, no cooldown for the newer request), replaced=1."""
+        gate = threading.Event()
+        entered = threading.Event()
+
+        class SlowBackend(FakeBackend):
+            def caption(self, jpeg, max_new_tokens=96):
+                entered.set()
+                gate.wait(timeout=5)
+                return super().caption(jpeg, max_new_tokens=max_new_tokens)
+
+        emitted = []
+        svc = CaptionService(SlowBackend(), cooldown_s=0, batch=1,
+                             emit=lambda p: emitted.append(p))
+        svc.start()
+        try:
+            svc.note_cells([cell_event("same")], make_crop_fn())
+            # deterministic: wait until the worker IS inside inference
+            self.assertTrue(entered.wait(timeout=5))
+            # a newer change arrives while the first is still running
+            svc.note_cells([cell_event("same")], make_crop_fn(b"second"))
+            self.assertEqual(svc.stats_snapshot()["queued"], 2)
+            gate.set()
+            self.assertTrue(wait_for(lambda: len(emitted) == 1, timeout=5))
+            time.sleep(0.2)
+            st = svc.stats_snapshot()
+            # the first (stale-version) result was dropped, the newer one ran
+            self.assertGreaterEqual(st["stale"], 1)
+            self.assertEqual(st["described"], 1)
+            self.assertEqual(len(emitted), 1)
+        finally:
+            gate.set()
+            svc.stop()
+
+    def test_replaced_counts_queue_replacement(self):
+        """Deterministic: two notes for the same cell while the worker is
+        NOT draining -> the second replaces the pending one, order kept."""
+        svc = CaptionService(FakeBackend(), cooldown_s=0, batch=2)
+        svc.note_cells([cell_event("same")], make_crop_fn(b"first"))
+        svc.note_cells([cell_event("same")], make_crop_fn(b"second"))
+        st = svc.stats_snapshot()
+        self.assertEqual(st["replaced"], 1)
+        self.assertEqual(st["queued"], 2)
+        self.assertEqual(st["pending"], 1)
+        with svc._cv:
+            req = svc._pending["same"]
+        self.assertEqual(req.jpeg, b"second")  # latest content wins
+
+    def test_overflow_counts_dropped(self):
+        """Queue bounds are explicit: overflow evicts oldest and counts."""
+        svc = CaptionService(FakeBackend(), cooldown_s=0, batch=1,
+                             queue_cells=2)
+        events = [cell_event(f"c{i}", i, 0, 10, 10) for i in range(5)]
+        svc.note_cells(events, make_crop_fn())
+        st = svc.stats_snapshot()
+        self.assertEqual(st["pending"], 2)
+        self.assertEqual(st["dropped"], 3)
+        # byte bound works too
+        svc2 = CaptionService(FakeBackend(), cooldown_s=0, batch=1,
+                              queue_jpeg_bytes=10)
+        svc2.note_cells(events, make_crop_fn(b"0123456789ABCDEF"))
+        self.assertGreaterEqual(svc2.stats_snapshot()["dropped"], 1)
+
+    def test_crop_is_owned_copy(self):
+        """crop_fn output is encoded on the analysis thread: overwriting the
+        source frame afterwards must not change the queued jpeg."""
+        source = bytearray(b"\xff\xd8ORIGINAL\xff\xd9")
+        crop = lambda bounds: bytes(source)  # noqa: E731
+        svc = CaptionService(FakeBackend(), cooldown_s=0, batch=1)
+        svc.note_cells([cell_event()], crop)
+        source[:] = b"\xff\xd8OVERWRITTEN!!!\xff\xd9"
+        with svc._cv:
+            req = next(iter(svc._pending.values()))
+            self.assertEqual(req.jpeg, b"\xff\xd8ORIGINAL\xff\xd9")
+
+    def test_stop_cancels_pending(self):
+        """stop() clears the queue and breaks the worker between jobs."""
+        backend = FakeBackend()
+        emitted = []
+        svc = CaptionService(backend, cooldown_s=0, batch=1,
+                             emit=lambda p: emitted.append(p))
+        events = [cell_event(f"c{i}", i, 0, 10, 10) for i in range(4)]
+        svc.note_cells(events, make_crop_fn())
+        svc.start()
+        svc.start()  # no second worker while the first is alive
+        self.assertTrue(wait_for(lambda: len(emitted) >= 1, timeout=5))
+        svc.stop(timeout=2.0)
+        st = svc.stats_snapshot()
+        self.assertEqual(st["pending"], 0)
+        n_after = len(emitted)
+        time.sleep(0.2)
+        self.assertEqual(len(emitted), n_after)  # nothing after stop
+        # restart works
+        svc.start()
+        try:
+            svc.note_cells([cell_event("z")], make_crop_fn())
+            self.assertTrue(wait_for(lambda: len(emitted) > n_after,
+                                     timeout=5))
+        finally:
+            svc.stop()
+
+    def test_deterministic_order_fake_clock(self):
+        """With a fake clock and a recording backend, FIFO order is exact."""
+        clock = [100.0]
+        order = []
+
+        class RecBackend(FakeBackend):
+            def caption(self, jpeg, max_new_tokens=96):
+                order.append(jpeg)
+                return super().caption(jpeg, max_new_tokens=max_new_tokens)
+
+        svc = CaptionService(RecBackend(), cooldown_s=30.0, batch=2,
+                             clock=lambda: clock[0])
+        events = [cell_event(f"c{i}", i, 0, 10, 10) for i in range(4)]
+        crops = {f"c{i}": bytes([65 + i]) * 8 for i in range(4)}
+        svc.note_cells(events, lambda b: crops[f"c{int(b['x'])}"])
+        svc.start()
+        try:
+            self.assertTrue(wait_for(lambda: len(order) == 4, timeout=5))
+            self.assertEqual(order, [crops[f"c{i}"] for i in range(4)])
+            # cooldown deadline uses the fake clock: c0 described at 100.0
+            # becomes queueable again at 130.0
+            clock[0] = 120.0
+            self.assertEqual(svc.note_cells([cell_event("c0")],
+                                            lambda b: crops["c0"]), 0)
+            clock[0] = 131.0
+            self.assertEqual(svc.note_cells([cell_event("c0")],
+                                            lambda b: crops["c0"]), 1)
+        finally:
+            svc.stop()
 
     def test_backend_error_is_honest(self):
         backend = FakeBackend(fail=RuntimeError("model down"))

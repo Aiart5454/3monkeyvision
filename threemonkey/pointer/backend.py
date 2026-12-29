@@ -26,6 +26,10 @@ CAPTION_TASK = "<DETAILED_CAPTION>"
 # max_new_tokens=96 makes that a structural guarantee, not a hope.
 CAPTION_MAX_NEW_TOKENS = 96
 
+# SPEC_P2 §5: description < 500 tokens; clamp cap = 499 (host.caption owns
+# the constant; caption.py imports stdlib only, so no import cycle).
+from ..host.caption import MAX_DESCRIPTION_TOKENS  # noqa: E402
+
 
 @dataclass(frozen=True)
 class GroundingResult:
@@ -39,7 +43,7 @@ class CaptionResult:
     """P2-4: short VLM description of one image region."""
     text: str
     ms: float
-    tokens: int  # max_new_tokens cap — structural "< 500" guarantee
+    tokens: int  # ACTUAL generated new-token count — structural "< 500" guarantee
 
 
 class Florence2Backend:
@@ -76,7 +80,7 @@ class Florence2Backend:
         Returns GroundingResult with the normalized box, or None when the
         model produced no loc tokens (nothing found / refusal-ish output).
         """
-        gen, ms = self._generate(jpeg, instruction, self.max_new_tokens)
+        gen, ms, _n = self._generate(jpeg, instruction, self.max_new_tokens)
         txt = gen
         nums = [int(x) for x in LOC_RE.findall(txt)]
         if len(nums) < 4:
@@ -93,20 +97,28 @@ class Florence2Backend:
 
         Uses the SAME checkpoint as the grounding lane (Florence-2 base
         fine-tune answers the native <DETAILED_CAPTION> task) — no extra
-        weights, no extra VRAM. Token count is capped structurally
-        (CAPTION_MAX_NEW_TOKENS) so a description is always < 500 tokens.
+        weights, no extra VRAM. max_new_tokens is clamped to 1..499 so a
+        description is always < 500 tokens (SPEC_P2 §5), and the reported
+        token count is the ACTUAL generated length (verified against the
+        model's own generation, not a word-split guess).
         Lazy: loads the model on first call, like ground().
         """
-        ntok = max_new_tokens or CAPTION_MAX_NEW_TOKENS
-        txt, ms = self._generate(jpeg, CAPTION_TASK, ntok)
+        ntok = max(1, min(int(max_new_tokens or CAPTION_MAX_NEW_TOKENS),
+                          MAX_DESCRIPTION_TOKENS - 1))
+        txt, ms, n_new = self._generate(jpeg, CAPTION_TASK, ntok)
         # strip Florence-2 control tokens the decoder emits around text
         clean = re.sub(r"</?s>", "", txt)
         clean = re.sub(r"<[^>]+>", "", clean).strip()
-        return CaptionResult(text=clean, ms=ms, tokens=ntok)
+        return CaptionResult(text=clean, ms=ms, tokens=n_new)
 
     def _generate(self, jpeg: bytes, prompt: str,
-                  max_new_tokens: int) -> tuple[str, float]:
-        """Shared greedy-generate path: returns (decoded_text, ms)."""
+                  max_new_tokens: int) -> tuple[str, float, int]:
+        """Shared greedy-generate path: (decoded_text, ms, new_tokens).
+
+        new_tokens is the generated length from the model itself
+        (gen.shape[1] - prompt length) — the tokenizer-verified count
+        behind the structural "< 500 tokens" guarantee.
+        """
         if self._model is None:
             self.warm()
         from PIL import Image
@@ -118,6 +130,7 @@ class Florence2Backend:
         pixel_values = inputs.pop("pixel_values", None)
         input_ids = inputs["input_ids"].to(self.device)
         attention_mask = inputs["attention_mask"].to(self.device)
+        prompt_len = input_ids.shape[1]
         gen_kwargs: dict = {
             "input_ids": input_ids,
             "attention_mask": attention_mask,
@@ -133,4 +146,10 @@ class Florence2Backend:
             else:
                 gen = self._model.generate(**gen_kwargs)
         txt = self._proc.batch_decode(gen, skip_special_tokens=False)[0]
-        return txt, (time.monotonic() - t0) * 1000.0
+        # encoder-decoder (Florence-2/BART): generate returns ONLY the new
+        # decoder tokens; decoder-only: gen includes the prompt
+        if getattr(self._model.config, "is_encoder_decoder", False):
+            n_new = int(gen.shape[1])
+        else:
+            n_new = int(gen.shape[1]) - prompt_len
+        return txt, (time.monotonic() - t0) * 1000.0, max(0, n_new)

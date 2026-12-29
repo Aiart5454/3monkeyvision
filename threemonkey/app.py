@@ -272,8 +272,9 @@ def build_runtime(mock: bool, stop_file: Path | None):
                                      or ccfg.cooldown_s),
                     batch=int(os.environ.get("THREEMONKEY_VLM_BATCH", "")
                               or ccfg.batch),
-                    max_tokens=min(int(os.environ.get("THREEMONKEY_VLM_MAX_TOKENS", "")
-                                       or ccfg.max_tokens), 500),
+                    max_tokens=max(1, min(int(os.environ.get(
+                        "THREEMONKEY_VLM_MAX_TOKENS", "") or ccfg.max_tokens),
+                        499)),  # SPEC_P2: < 500 tokens, structurally
                     emit=_on_caption)
                 runtime.captioner.start()
                 lane_cleanup.append(runtime.captioner.stop)
