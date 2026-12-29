@@ -675,3 +675,41 @@ ShowUI-2B в продукте НЕ используется — план спе�
   (grounding-v4)» — lane работает из продукта.
 - Веса grounding-v4 в deb НЕ включены (как и whisper): оператор ставит
   чекпоинт сам (env `THREEMONKEY_VLM_DIR`), лицензия MIT задокументирована.
+
+## P2-5: Event-push пробуждения агента (29.12.2026)
+
+SPEC_P2 §3 L4 + §5. Приёмка: «пробуждения модели rate-limit'ятся; нет
+опроса экрана по таймеру».
+
+### Реализация
+
+Транспорт уже PUSH-ил события хоста клиенту (server `_event_loop` ->
+client `on_event`); не хватало legs «уведомить агента» из TRIGGERS.md.
+
+- `threemonkey/integrations/wakeup.py` — `WakeupPolicy`: push-driven
+  (никакого таймерного опроса экрана), actionable-only matcher
+  (по умолчанию: dialog/error/permission/takeover/connection/
+  resync/speech/cell — bulk-шум cell_changed НЕ будит), глобальный
+  min-interval + per-type token bucket (burst), self-trigger guard по
+  correlation ID (`note_command` при каждом result, bounded map 256,
+  окно 30 с), notifier получает ТОЛЬКО маленький dict (event/event_id/
+  revision/timestamp) — без кадров и без untrusted screen text.
+- `mcp_bridge.py` — `Bridge(client, wakeup=...)`: `_on_event` кормит и
+  buffer, и policy; `_run` пишет command_id в guard; env
+  `THREEMONKEY_WAKEUP=1` + `_MIN_INTERVAL_S`/`_BURST`/`_BURST_WINDOW_S`;
+  MCP-тул `wakeup_stats`. Notifier — JSON-строка в stderr (stdout =
+  протокол MCP); оркестратор (Hermes cron/supervisor) решает, будить ли
+  модель — сама policy никуда не звонит.
+
+### Приёмка
+
+- `scripts/live_wakeup_test.py` — ЖИВОЙ цикл через реальный WSS:
+  runtime._emit(dialog_opened) -> server push -> client -> Bridge ->
+  WakeupPolicy -> notifier. **P2-5_ACCEPTANCE_OK**: пробуждение #1
+  пришло по push; 6--event burst дал +1 пробуждение и 5 throttled
+  (rate limit); эхо со своим command_id — self_suppressed=1; buffer
+  продолжал получать события по push.
+- `tests/test_wakeup.py` — 15 тестов (matcher, interval, burst
+  per-type, window refresh, self-trigger окно/истечение, bounded map,
+  ошибки notifier'а, размер payload'а, wiring Bridge).
+- Полный прогон: **339 тестов OK** (skipped=13).

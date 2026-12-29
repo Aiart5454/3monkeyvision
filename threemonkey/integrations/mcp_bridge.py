@@ -35,6 +35,7 @@ from ..protocol.commands import (
 )
 from ..protocol.state import Element, StateSnapshot
 from ..transport.client import ClientError, HostClient
+from .wakeup import WakeupPolicy, default_matcher
 
 log = logging.getLogger("threemonkey.mcp")
 
@@ -75,14 +76,24 @@ def _element_dict(e: Element) -> dict:
 class Bridge:
     """Authenticated session + local caches. One bridge = one host."""
 
-    def __init__(self, client: HostClient) -> None:
+    def __init__(self, client: HostClient,
+                 wakeup: "WakeupPolicy | None" = None) -> None:
         self.client = client
         self._snapshot: Optional[StateSnapshot] = None
         self._events: collections.deque = collections.deque(maxlen=EVENT_BUFFER)
         client.on_snapshot = self._on_snapshot
-        client.on_event = self._events.append
+        # P2-5: push-driven wakeup leg. Events arrive WITHOUT the agent
+        # polling; only the WakeupPolicy decides what wakes it, and it
+        # rate-limits + suppresses self-triggers (TRIGGERS.md).
+        self.wakeup = wakeup
+        client.on_event = self._on_event
         self._subscriptions: dict[str, dict] = {}
         self._rev_pinned = False
+
+    def _on_event(self, ev: dict) -> None:
+        self._events.append(ev)
+        if self.wakeup is not None:
+            self.wakeup.on_event(ev)
 
     def _on_snapshot(self, snap: StateSnapshot) -> None:
         self._snapshot = snap
@@ -261,6 +272,12 @@ class Bridge:
             result, err = await self._send(command)
         if err is not None:
             return err
+        if self.wakeup is not None and result.command_id:
+            # P2-5 self-trigger guard (TRIGGERS.md): remember the id the
+            # host assigned, so host events correlated with our own
+            # command (action_completed, verify echoes) do not wake the
+            # agent back up.
+            self.wakeup.note_command(result.command_id)
         payload = {
             "command_id": result.command_id,
             "status": result.status.value,
@@ -826,6 +843,15 @@ def build_mcp_server(bridge: Bridge):
         |"move"|..., ...its args}."""
         return await bridge.execute_sequence(steps=steps)
 
+    @mcp.tool()
+    async def wakeup_stats() -> dict:
+        """P2-5: event-push wakeup counters (seen/matched/woke/throttled/
+        self_suppressed). Wakeups are rate-limited; the agent is never
+        woken by its own command echoes."""
+        if bridge.wakeup is None:
+            return _ok({"enabled": False})
+        return _ok({"enabled": True, **bridge.wakeup.stats_snapshot()})
+
     return mcp
 
 
@@ -854,12 +880,41 @@ def _client_from_env() -> HostClient:
     return HostClient(url, **kwargs)  # raises ClientError on bad URL/trust
 
 
+def _wakeup_from_env() -> Optional[WakeupPolicy]:
+    """P2-5: build the wakeup policy when THREEMONKEY_WAKEUP=1.
+
+    Notifier: one JSON line per wakeup on stderr (the MCP stdout carries
+    the protocol — logs never touch it). An orchestrator (Hermes cron /
+    supervisor) tails stderr and decides whether to wake the model; the
+    policy itself never calls out. min-interval/burst come from env so
+    wakeups are rate-limited by configuration, not by hope.
+    """
+    if os.environ.get("THREEMONKEY_WAKEUP", "").strip() != "1":
+        return None
+
+    def _notify(payload: dict) -> None:
+        log.warning("WAKEUP %s", json.dumps(payload, ensure_ascii=False))
+
+    def _env_f(name: str, default: float) -> float:
+        try:
+            return float(os.environ.get(name, "") or default)
+        except ValueError:
+            return default
+
+    return WakeupPolicy(
+        _notify,
+        min_interval_s=_env_f("THREEMONKEY_WAKEUP_MIN_INTERVAL_S", 10.0),
+        burst=int(_env_f("THREEMONKEY_WAKEUP_BURST", 3)),
+        burst_window_s=_env_f("THREEMONKEY_WAKEUP_BURST_WINDOW_S", 60.0),
+    )
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     # stdio carries the MCP protocol: every log line goes to stderr.
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING,
                         format="%(levelname)s %(name)s: %(message)s")
     client = _client_from_env()
-    bridge = Bridge(client)
+    bridge = Bridge(client, wakeup=_wakeup_from_env())
 
     async def _run() -> None:
         await client.connect()
