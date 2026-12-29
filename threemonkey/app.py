@@ -155,9 +155,62 @@ def build_runtime(mock: bool, stop_file: Path | None):
                 grounding_note += "; auto-label: on"
         except Exception as exc:  # noqa: BLE001 - honest degradation
             grounding_note = f"; grounding DISABLED: {type(exc).__name__}: {exc}"
+
+    # P2-3 audio lane (SPEC_P2 §3 L3): opt-in via THREEMONKEY_AUDIO=1 with
+    # THREEMONKEY_AUDIO_BIN (whisper-cli) and THREEMONKEY_AUDIO_MODEL (ggml).
+    # Lazy + honest: missing binary/model degrades to unavailable, never crashes.
+    audio_note = ""
+    if os.environ.get("THREEMONKEY_AUDIO", "").strip() == "1":
+        try:
+            from .host.audio import AudioService, VadConfig, WhisperCliBackend
+            from .protocol.events import EventType
+            abin = os.environ.get("THREEMONKEY_AUDIO_BIN", "").strip()
+            amodel = os.environ.get("THREEMONKEY_AUDIO_MODEL", "").strip()
+            at = os.environ.get("THREEMONKEY_AUDIO_THREADS", "").strip()
+            backend = WhisperCliBackend(
+                binary=abin or cfg.audio.binary,
+                model=amodel or cfg.audio.model,
+                threads=int(at) if at else cfg.audio.threads,
+                language=os.environ.get("THREEMONKEY_AUDIO_LANG", "").strip()
+                         or cfg.audio.language,
+            )
+            if not backend.available():
+                audio_note = "; audio DISABLED: whisper-cli/model not found"
+            else:
+                acfg = cfg.audio
+
+                def _on_speech(segment):
+                    runtime._emit(EventType.SPEECH_DETECTED, 0,
+                                  {"segment_id": segment.segment_id,
+                                   "audio_ms": round(len(segment.pcm) / 16 / 1000, 1)})
+
+                def _on_transcript(outcome):
+                    if outcome.error:
+                        runtime._emit(EventType.ERROR_DETECTED, 0,
+                                      {"source_lane": "audio",
+                                       "message": outcome.error})
+                        return
+                    runtime._emit(EventType.SPEECH_TRANSCRIPT, 0,
+                                  {"segment_id": outcome.segment.segment_id,
+                                   "text": outcome.text,
+                                   "latency_ms": outcome.ms,
+                                   "cpu_ms": outcome.cpu_ms})
+
+                runtime.audio = AudioService(
+                    backend, enabled=True,
+                    vad=VadConfig(rms_threshold=acfg.vad_rms_threshold,
+                                  min_speech_ms=acfg.vad_min_speech_ms,
+                                  min_silence_ms=acfg.vad_min_silence_ms,
+                                  pre_roll_ms=acfg.vad_pre_roll_ms,
+                                  max_segment_s=acfg.vad_max_segment_s),
+                    on_segment=_on_transcript, on_detected=_on_speech)
+                audio_note = (f"; audio: whisper.cpp ({Path(amodel or acfg.model).name}"
+                              f", {backend.threads}t)")
+        except Exception as exc:  # noqa: BLE001 - honest degradation
+            audio_note = f"; audio DISABLED: {type(exc).__name__}: {exc}"
     note = (("real capture; observing only" if motor is None
              else "real capture; control lane active")
-            + control_note + ind_note + ocr_note + grounding_note)
+            + control_note + ind_note + ocr_note + grounding_note + audio_note)
     return runtime, [cleanup], note
 
 

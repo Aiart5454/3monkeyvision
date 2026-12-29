@@ -534,3 +534,59 @@ ground() вручную.
   транспорт + pairing-код — баг индикатора от 28.12 в продукте закрыт.
 - Приёмка P2-2 (headed verify + замер компактного снапшота) блокирована:
   ноут офлайн с 25.12 (SSH/ping таймаут).
+
+## 29.12.2026 — P2-3: аудио-lane whisper.cpp ✅
+
+*Приёмка P2-3 (SPEC_P2 §5): речь → текстовое событие < 2 с; CPU-бюджет замерен.*
+
+### Что сделано
+
+- `threemonkey/host/audio.py` — аудио-lane по образцу grounding:
+  lazy-бэкенд (whisper-cli троается на первом сегменте, не на старте),
+  latest-wins слот, честная деградация «audio_unavailable» без бэкенда,
+  замер wall-латентности и CPU child-process на каждый сегмент.
+- `EnergyVad` (stdlib-only): порог RMS + гистерезис, pre-roll 200 мс,
+  min_speech 250 мс, min_silence 300 мс, кламп сегмента 25 с.
+  Silero-VAD — будущий апгрейд, сейчас зависимость не нужна.
+- `WhisperCliBackend`: subprocess whisper-cli, WAV во временном
+  каталоге, таймаут 20 с, ошибки честные (exit code + stderr в event).
+- Протокол: `SPEECH_DETECTED` / `SPEECH_TRANSCRIPT` (SPEC L3),
+  test_protocol обновлён; текст расшифровки — untrusted data.
+- `AudioConfig` в HostConfig (binary/model/threads/language + параметры
+  VAD); wiring в app.py: opt-in `THREEMONKEY_AUDIO=1` +
+  `THREEMONKEY_AUDIO_BIN` / `THREEMONKEY_AUDIO_MODEL`.
+- `runtime.audio` + секция `audio` в stats_snapshot.
+- Найден и исправлен баг wiring'а: `THREEMONKEY_AUDIO_THREADS` unset
+  давал threads=0 (пустая строка "0" truthy) — баннер показывал «0t».
+
+### Замеры (EVO-X2, 32 ядра, whisper-cli -t 4)
+
+| модель | 11 с аудио (jfk) | RSS |
+|---|---|---|
+| large-v3-turbo | 5.8 с холодный CLI / 6.5 с warm server | ~225 МБ |
+| small (488 МБ) | 0.63 с | ~168 МБ |
+| base (142 МБ) | 0.24 с | ~141 МБ |
+
+large-v3-turbo для целевого железа (ноут 4450U, 8 ГБ) не годится —
+даже warm server 6.5 с на 3-сегменте. Рабочая модель — **small**.
+
+### Live-приёмка (`scripts/live_audio_test.py`)
+
+jfk.wav 11 с → 200-мс чанками через VAD → 1 сегмент:
+**латентность 565 мс wall / 492 мс CPU** (бюджет 2000 мс),
+19.3× realtime, текст корректный. `P2-3_ACCEPTANCE_OK`.
+Live-тест бэкенда в сюите: OK (0.53 с).
+
+### Сюита
+
+`Ran 310, OK (skipped=12)` — +21 тест audio (VAD, деградация,
+latest-wins, listener-изолированность, WAV roundtrip, live-бэкенд
+за skip'ом без env). Ловушка PYTHONPATH подтвердилась снова:
+`env -u PYTHONPATH` обязателен для прогонов в этом окружении.
+
+Хост с `THREEMONKEY_AUDIO=1`: NOTE «audio: whisper.cpp (ggml-small.bin, 2t)»;
+без бинарника — «audio DISABLED: whisper-cli/model not found» (честно).
+
+Микрофонного железа на EVO-X2 нет (arecord: карт нет) — стриминг с
+микрофона приёмке не мешает: сегментный контракт и live-тест на реальной
+речи закрыты; проверка на ноуте — вместе с P2-2 (ноут офлайн).

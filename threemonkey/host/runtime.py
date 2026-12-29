@@ -99,6 +99,8 @@ class HostRuntime:
         self.grounding = grounding
         # S2 auto-refine lane (host/auto_label.py); None = off.
         self.auto_labeler: AutoLabeler | None = None
+        # P2-3 audio lane (host/audio.py); None = off (lightweight mode).
+        self.audio = None
         # Grounding refinements as a HOST-SIDE overlay: scene_id ->
         # (refined Bounds, source key tuple). The tracker keeps raw
         # geometry so the next observation cannot clobber a refinement,
@@ -879,6 +881,8 @@ class HostRuntime:
                           if self.grounding is not None else None),
             "auto_label": (self.auto_labeler.stats_snapshot()
                            if self.auto_labeler is not None else None),
+            "audio": (self.audio.stats_snapshot()
+                      if getattr(self, "audio", None) is not None else None),
             "errors": list(self._stats["errors"][-5:]),
             "motor": dict(self.executor.stats) if self.executor else None,
         }

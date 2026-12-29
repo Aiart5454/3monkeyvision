@@ -93,6 +93,27 @@ class GroundingConfig:
 
 
 @dataclass
+class AudioConfig:
+    """P2-3 audio/hearing lane (SPEC_P2 §3 L3, §5).
+
+    Disabled by default; whisper.cpp binary + model are operator config,
+    swappable without app rebuild. Latency/CPU measured per segment.
+    """
+    enabled: bool = False
+    binary: str = ""            # whisper-cli (or compatible) executable
+    model: str = ""             # ggml-*.bin (small/base recommended for laptops)
+    threads: int = 2            # cpu_first: bound inference threads
+    language: str = "auto"
+    timeout_ms: int = 20000
+    # VAD (energy gate) — SPEC P2-3 acceptance: speech -> event < 2 s
+    vad_rms_threshold: int = 500
+    vad_min_speech_ms: float = 250.0
+    vad_min_silence_ms: float = 300.0
+    vad_pre_roll_ms: float = 200.0
+    vad_max_segment_s: float = 25.0
+
+
+@dataclass
 class HostConfig:
     capture: CaptureConfig = field(default_factory=CaptureConfig)
     perception: PerceptionConfig = field(default_factory=PerceptionConfig)
@@ -103,6 +124,7 @@ class HostConfig:
     safety: SafetyConfig = field(default_factory=SafetyConfig)
     resources: ResourcesConfig = field(default_factory=ResourcesConfig)
     grounding: GroundingConfig = field(default_factory=GroundingConfig)
+    audio: AudioConfig = field(default_factory=AudioConfig)
     device_id: str = "3mv-host"
     lease_seconds: float = 60.0  # control lease lifetime; must be renewed
 
@@ -116,6 +138,7 @@ class HostConfig:
         "safety": SafetyConfig,
         "resources": ResourcesConfig,
         "grounding": GroundingConfig,
+        "audio": AudioConfig,
     }
 
     @classmethod

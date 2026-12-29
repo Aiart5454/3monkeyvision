@@ -31,6 +31,9 @@ class EventType(str, Enum):
     HUMAN_TAKEOVER = "human_takeover"
     CONNECTION_LOST = "connection_lost"
     RESYNC_REQUIRED = "resync_required"
+    # P2-3 audio lane (SPEC_P2 §3 L3): speech -> text events
+    SPEECH_DETECTED = "speech_detected"
+    SPEECH_TRANSCRIPT = "speech_transcript"
 
 
 @dataclass(frozen=True)

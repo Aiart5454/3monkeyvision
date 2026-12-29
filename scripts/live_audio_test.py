@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""P2-3 live acceptance: whisper.cpp audio lane on a real machine.
+
+Feeds real speech (jfk.wav, 11 s) through EnergyVad -> AudioService ->
+WhisperCliBackend and checks the SPEC_P2 acceptance criteria:
+
+- speech -> text event (SPEECH_TRANSCRIPT payload) produced;
+- per-segment wall latency < 2000 ms;
+- CPU budget measured (child-process CPU ms, RSS not tracked here);
+- model small (laptop-class) by default; large-v3-turbo is EVO-X2-only.
+
+Env:
+  THREEMONKEY_TEST_WHISPER_BIN  (default ~/whisper.cpp/build/bin/whisper-cli)
+  THREEMONKEY_TEST_WHISPER_MODEL(default ~/models/whisper/ggml-small.bin)
+  THREEMONKEY_TEST_AUDIO_WAV    (default ~/whisper.cpp/samples/jfk.wav)
+Exit code 0 = acceptance passed.
+"""
+from __future__ import annotations
+
+import os
+import struct
+import sys
+import time
+import wave
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+
+from threemonkey.host.audio import (AudioSegment, AudioService,  # noqa: E402
+                                    VadConfig, WhisperCliBackend)
+from threemonkey.protocol.events import Event, EventType  # noqa: E402
+
+BIN = os.environ.get("THREEMONKEY_TEST_WHISPER_BIN",
+                     str(Path.home() / "whisper.cpp/build/bin/whisper-cli"))
+MODEL = os.environ.get("THREEMONKEY_TEST_WHISPER_MODEL",
+                       str(Path.home() / "models/whisper/ggml-small.bin"))
+WAV = os.environ.get("THREEMONKEY_TEST_AUDIO_WAV",
+                     str(Path.home() / "whisper.cpp/samples/jfk.wav"))
+RATE = 16000
+LATENCY_BUDGET_MS = 2000.0
+
+
+def load_wav_mono16k(path: str) -> bytes:
+    with wave.open(path) as wf:
+        sr, ch, n = wf.getframerate(), wf.getnchannels(), wf.getnframes()
+        pcm = wf.readframes(n)
+    s = struct.unpack(f"<{len(pcm)//2}h", pcm)
+    if ch == 2:
+        s = [(s[2*i] + s[2*i+1]) // 2 for i in range(len(s)//2)]
+    if sr != RATE:  # naive decimation is fine for a smoke test
+        step = sr // RATE
+        s = s[::step]
+    return struct.pack(f"<{len(s)}h", *s)
+
+
+def main() -> int:
+    backend = WhisperCliBackend(BIN, MODEL, threads=4)
+    if not backend.available():
+        print(f"FAIL: binary/model missing: {BIN} / {MODEL}")
+        return 2
+    print(f"bin:   {BIN}")
+    print(f"model: {MODEL} ({Path(MODEL).stat().st_size/1e6:.0f} MB)")
+
+    events: list[Event] = []
+    svc = AudioService(
+        backend,
+        vad=VadConfig(rms_threshold=300, min_speech_ms=250,
+                      min_silence_ms=400, pre_roll_ms=200,
+                      max_segment_s=25),
+        on_detected=lambda seg: events.append(
+            Event.make(EventType.SPEECH_DETECTED, 0,
+                       segment_id=seg.segment_id)),
+        on_segment=lambda out: events.append(
+            Event.make(EventType.SPEECH_TRANSCRIPT, 0,
+                       segment_id=out.segment.segment_id, text=out.text,
+                       latency_ms=out.ms, cpu_ms=out.cpu_ms,
+                       error=out.error)),
+    )
+
+    pcm = load_wav_mono16k(WAV)
+    dur_s = len(pcm) / 2 / RATE
+    print(f"audio: {WAV} ({dur_s:.1f} s, 16k mono)")
+
+    # stream it in 200 ms chunks like a mic would
+    chunk = int(RATE * 0.2) * 2
+    t_start = time.monotonic()
+    first_event_ms: float | None = None
+    for i in range(0, len(pcm), chunk):
+        svc.feed(pcm[i:i+chunk])
+    svc.flush()
+    total_s = time.monotonic() - t_start
+
+    transcripts = [e for e in events if e.event == EventType.SPEECH_TRANSCRIPT]
+    detected = [e for e in events if e.event == EventType.SPEECH_DETECTED]
+    print(f"\nevents: detected={len(detected)} transcripts={len(transcripts)} "
+          f"wall={total_s:.2f} s for {dur_s:.1f} s audio "
+          f"({dur_s/total_s:.1f}x realtime)")
+    for e in transcripts:
+        d = e.data
+        print(f"  [{d.get('latency_ms')} ms wall | {d.get('cpu_ms')} ms cpu] "
+              f"{d.get('text', '')[:80]}")
+        if first_event_ms is None:
+            first_event_ms = d.get("latency_ms")
+
+    st = svc.stats_snapshot()
+    print(f"\nstats: {st}")
+    ok = True
+    if not transcripts:
+        print("FAIL: no transcript events")
+        ok = False
+    for e in transcripts:
+        lat = e.data.get("latency_ms", 1e9)
+        if lat >= LATENCY_BUDGET_MS:
+            print(f"FAIL: latency {lat} ms >= {LATENCY_BUDGET_MS} ms budget")
+            ok = False
+    if ok:
+        print(f"\nP2-3_ACCEPTANCE_OK: {len(transcripts)} transcript(s), "
+              f"max latency {st['latency_ms_max']} ms, "
+              f"max cpu {st['cpu_ms_max']} ms, "
+              f"{dur_s/total_s:.1f}x realtime")
+    else:
+        print("\nP2-3_ACCEPTANCE_FAIL")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

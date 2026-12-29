@@ -138,7 +138,8 @@ class EventTests(unittest.TestCase):
                     "element_removed", "element_changed", "cell_changed", "text_changed",
                     "loading_started", "loading_finished", "dialog_opened",
                     "error_detected", "action_completed", "permission_revoked",
-                    "human_takeover", "connection_lost", "resync_required"}
+                    "human_takeover", "connection_lost", "resync_required",
+                    "speech_detected", "speech_transcript"}
         self.assertEqual({e.value for e in EventType}, expected)
 
     def test_make(self):
