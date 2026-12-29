@@ -796,3 +796,26 @@ gmk (DISPLAY=:99, XFCE, окно-драйвер p22-soak, окно меняет 
 - verdict: p95_lt_1500ms=True, static_no_ocr=True.
 
 Сырые данные: `/tmp/p22_soak10.json` на gmk (в репо не коммитится, 418 КБ).
+
+## 29.12.2026 — T2 e2e WINDOWS: E2E_WINDOWS OK (через планировщик, Interactive) ✅
+
+Внешний Hermes (main) добил блокер: `scripts/e2e_io_windows.py` на живом ноуте прошёл
+все проверки: displays 1920x1080, capture varied, cursor_read, lease_enforced,
+lease_granted, indicator_visible (6514 px, PNG), move (993,676→480,270), click,
+**hotkey_kill Ctrl+Alt+Esc → gate.stop()**, post_kill_refused. `E2E_WINDOWS OK`, EXIT=0.
+
+Причина прежних «задача стартует, но файл не создаётся / 1459»:
+- **`New-ScheduledTaskPrincipal -LogonType InteractiveToken` — невалидное значение** в
+  PowerShell-перечислении (валидны: Interactive, Password, S4U, Group, ServiceAccount,
+  InteractiveOrPassword). Вызов падает с ошибкой привязки параметра → задача не
+  регистрируется, а `Start-ScheduledTask` молча ничего не делает. Верное: `-LogonType Interactive`.
+- bat лежал в `C:\Windows\Temp` (ACL: только Administrators/System), а задача идёт с
+  RunLevel Limited → cmd не может прочитать файл (LastTaskResult=1, маркера нет).
+  Класть bat в профиль пользователя (`C:\Users\<user>\run_e2e.bat`) — читается.
+- Ноут при этом НЕ был заблокирован: `qwinsta` — console 1 Active, explorer в session 1,
+  LockApp/LogonUI отсутствуют. Блокировка сессии не была причиной.
+
+Рабочая регистрация: action `cmd.exe /c C:\Users\<user>\run_e2e.bat`, working dir
+`...\3mv-p2`, Principal `-UserId <current> -LogonType Interactive -RunLevel Limited`,
+`Start-ScheduledTask` → 45 с → `e2e_out.txt` = E2E_WINDOWS OK, LastTaskResult=0.
+Задача `3mv_e2e` оставлена на ноуте (состояние Ready), `probe2` удалена.
