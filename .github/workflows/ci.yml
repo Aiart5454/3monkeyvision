@@ -25,6 +25,10 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
+          # GitHub's implicit `shell: bash` runs with -e -o pipefail. Every
+          # diagnostic pipeline below must end with `|| true`: a grep that
+          # matches nothing exits 1 and would abort the step before the log
+          # tail is emitted (that is exactly what hid the crash point).
           set -u
           rc=0
           xvfb-run -a -s "-screen 0 1920x1080x24" python -X faulthandler -u -m unittest discover -s tests -v > test.log 2>&1 || rc=$?
@@ -34,14 +38,16 @@ jobs:
           if [ "$rc" -gt 128 ]; then
             echo "::error title=CI-SIGNAL::test process killed by signal $((rc - 128)) (exit $rc)"
           fi
-          # OOM / kernel kill evidence (best effort; dmesg may be restricted).
-          sudo dmesg 2>/dev/null | tail -n 80 | grep -iE "killed process|out of memory|oom|segfault|traps" | head -n 10 | while IFS= read -r l; do
+          { grep -nE "Fatal Python error|Tcl_AsyncDelete|Current thread|^Thread 0x" test.log | head -n 12 | while IFS= read -r l; do
+            echo "::error title=CI-CRASH::$(python3 -c "import sys;print(sys.argv[1].replace('%','%25').replace(chr(10),'%0A'))" "$l")"
+          done; } || true
+          { sudo dmesg 2>/dev/null | tail -n 80 | grep -iE "killed process|out of memory|oom|segfault|traps" | head -n 10 | while IFS= read -r l; do
             echo "::warning title=CI-DMESG::$(python3 -c "import sys;print(sys.argv[1].replace('%','%25').replace(chr(10),'%0A'))" "$l")"
-          done
-          grep -E "^(FAIL|ERROR):" test.log | head -30 | while IFS= read -r l; do
+          done; } || true
+          { grep -E "^(FAIL|ERROR):" test.log | head -30 | while IFS= read -r l; do
             echo "::error title=CI-FAIL::$(python3 -c "import sys;print(sys.argv[1].replace('%','%25').replace(chr(10),'%0A'))" "$l")"
-          done
-          python3 scripts/ci_emit_tail.py test.log 16000 1200 error CI-TAIL
+          done; } || true
+          python3 scripts/ci_emit_tail.py test.log 12000 3500 error CI-TAIL || true
           exit 1
       - name: Windows tests
         if: runner.os == 'Windows'
@@ -56,8 +62,18 @@ jobs:
           if [ "$rc" -gt 128 ]; then
             echo "::error title=CI-SIGNAL::test process killed by signal $((rc - 128)) (exit $rc)"
           fi
-          grep -E "^(FAIL|ERROR):" test.log | head -30 | while IFS= read -r l; do
+          { grep -nE "Fatal Python error|Tcl_AsyncDelete|Current thread|^Thread 0x" test.log | head -n 12 | while IFS= read -r l; do
+            echo "::error title=CI-CRASH::$(python -c "import sys;print(sys.argv[1].replace('%','%25').replace(chr(10),'%0A'))" "$l")"
+          done; } || true
+          { grep -E "^(FAIL|ERROR):" test.log | head -30 | while IFS= read -r l; do
             echo "::error title=CI-FAIL::$(python -c "import sys;print(sys.argv[1].replace('%','%25').replace(chr(10),'%0A'))" "$l")"
-          done
-          python scripts/ci_emit_tail.py test.log 16000 1200 error CI-TAIL
+          done; } || true
+          python scripts/ci_emit_tail.py test.log 12000 3500 error CI-TAIL || true
           exit 1
+      - name: Upload test log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-log-${{ matrix.os }}-${{ matrix.python }}
+          path: test.log
+          retention-days: 7
