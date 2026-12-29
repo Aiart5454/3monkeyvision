@@ -110,7 +110,11 @@ def main() -> int:
         print("FAIL: no transcript events")
         ok = False
     for e in transcripts:
-        lat = e.data.get("latency_ms", 1e9)
+        d = e.data
+        if d.get("error"):
+            print(f"FAIL: transcript errored: {d['error']}")
+            ok = False
+        lat = d.get("latency_ms", 1e9)
         if lat >= LATENCY_BUDGET_MS:
             print(f"FAIL: latency {lat} ms >= {LATENCY_BUDGET_MS} ms budget")
             ok = False
