@@ -26,30 +26,38 @@ jobs:
         shell: bash
         run: |
           set -u
-          esc() { python3 -c "import sys;print(sys.stdin.buffer.read().decode('utf-8','replace')[-16000:].replace('%','%25').replace(chr(13),'%0D').replace(chr(10),'%0A'))"; }
-          if xvfb-run -a -s "-screen 0 1920x1080x24" python -X faulthandler -u -m unittest discover -s tests -v > test.log 2>&1; then
-            echo "TESTS OK"; tail -n 3 test.log; exit 0
+          rc=0
+          xvfb-run -a -s "-screen 0 1920x1080x24" python -X faulthandler -u -m unittest discover -s tests -v > test.log 2>&1 || rc=$?
+          echo "TEST exit code: $rc; log bytes: $(wc -c < test.log)"
+          if [ "$rc" -eq 0 ]; then echo "TESTS OK"; tail -n 3 test.log; exit 0; fi
+          echo "::error title=CI-RC::test process exit code $rc"
+          if [ "$rc" -gt 128 ]; then
+            echo "::error title=CI-SIGNAL::test process killed by signal $((rc - 128)) (exit $rc)"
           fi
-          echo "exit!=0; log bytes: $(wc -c < test.log)"
-          echo "::error title=CI-LOG-TAIL::$(tail -c 16000 test.log | esc)"
-          grep -E "^(FAIL|ERROR):" test.log | head -20 > fails.txt || true
-          while IFS= read -r t; do
-            echo "::error title=CI-FAIL::${t}$(printf '\n' | esc)$(grep -A 30 -F "$t" test.log | head -n 31 | esc)"
-          done < fails.txt
+          # OOM / kernel kill evidence (best effort; dmesg may be restricted).
+          sudo dmesg 2>/dev/null | tail -n 80 | grep -iE "killed process|out of memory|oom|segfault|traps" | head -n 10 | while IFS= read -r l; do
+            echo "::warning title=CI-DMESG::$(python3 -c "import sys;print(sys.argv[1].replace('%','%25').replace(chr(10),'%0A'))" "$l")"
+          done
+          grep -E "^(FAIL|ERROR):" test.log | head -30 | while IFS= read -r l; do
+            echo "::error title=CI-FAIL::$(python3 -c "import sys;print(sys.argv[1].replace('%','%25').replace(chr(10),'%0A'))" "$l")"
+          done
+          python3 scripts/ci_emit_tail.py test.log 16000 1200 error CI-TAIL
           exit 1
       - name: Windows tests
         if: runner.os == 'Windows'
         shell: bash
         run: |
           set -u
-          esc() { python3 -c "import sys;print(sys.stdin.buffer.read().decode('utf-8','replace')[-16000:].replace('%','%25').replace(chr(13),'%0D').replace(chr(10),'%0A'))"; }
-          if python -X faulthandler -u -m unittest discover -s tests -v > test.log 2>&1; then
-            echo "TESTS OK"; tail -n 3 test.log; exit 0
+          rc=0
+          python -X faulthandler -u -m unittest discover -s tests -v > test.log 2>&1 || rc=$?
+          echo "TEST exit code: $rc; log bytes: $(wc -c < test.log)"
+          if [ "$rc" -eq 0 ]; then echo "TESTS OK"; tail -n 3 test.log; exit 0; fi
+          echo "::error title=CI-RC::test process exit code $rc"
+          if [ "$rc" -gt 128 ]; then
+            echo "::error title=CI-SIGNAL::test process killed by signal $((rc - 128)) (exit $rc)"
           fi
-          echo "exit!=0; log bytes: $(wc -c < test.log)"
-          echo "::error title=CI-LOG-TAIL::$(tail -c 4000 test.log | esc)"
-          grep -E "^(FAIL|ERROR):" test.log | head -20 > fails.txt || true
-          while IFS= read -r t; do
-            echo "::error title=CI-FAIL::${t}$(printf '\n' | esc)$(grep -A 30 -F "$t" test.log | head -n 31 | esc)"
-          done < fails.txt
+          grep -E "^(FAIL|ERROR):" test.log | head -30 | while IFS= read -r l; do
+            echo "::error title=CI-FAIL::$(python -c "import sys;print(sys.argv[1].replace('%','%25').replace(chr(10),'%0A'))" "$l")"
+          done
+          python scripts/ci_emit_tail.py test.log 16000 1200 error CI-TAIL
           exit 1
