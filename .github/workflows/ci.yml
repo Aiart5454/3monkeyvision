@@ -26,29 +26,30 @@ jobs:
         shell: bash
         run: |
           set -u
+          esc() { python3 -c "import sys;print(sys.stdin.buffer.read().decode('utf-8','replace')[-4000:].replace('%','%25').replace(chr(13),'%0D').replace(chr(10),'%0A'))"; }
           if xvfb-run -a -s "-screen 0 1920x1080x24" python -m unittest discover -s tests -v > test.log 2>&1; then
             echo "TESTS OK"; tail -n 3 test.log; exit 0
           fi
-          # emit failures as annotations (readable without auth via API)
-          echo "::error title=Unit tests failed::$(grep -E '^(FAIL|ERROR):' test.log | tr '\n' ' ' | head -c 1500)"
-          grep -E "^(FAIL|ERROR):" test.log | sed 's/:$//' | while read -r t; do
-            echo "::error title=${t}::$(grep -A 30 -F "${t}" test.log | head -n 31 | tr '\n%' '%0A' | tr '\r' '%0D')"
-          done
-          echo "--- last 40 lines ---"
-          tail -n 40 test.log | tr '\n%' '%0A'
+          echo "exit!=0; log bytes: $(wc -c < test.log)"
+          echo "::error title=CI-LOG-TAIL::$(tail -c 4000 test.log | esc)"
+          grep -E "^(FAIL|ERROR):" test.log | head -20 > fails.txt || true
+          while IFS= read -r t; do
+            echo "::error title=CI-FAIL::${t}$(printf '\n' | esc)$(grep -A 30 -F "$t" test.log | head -n 31 | esc)"
+          done < fails.txt
           exit 1
       - name: Windows tests
         if: runner.os == 'Windows'
         shell: bash
         run: |
           set -u
+          esc() { python3 -c "import sys;print(sys.stdin.buffer.read().decode('utf-8','replace')[-4000:].replace('%','%25').replace(chr(13),'%0D').replace(chr(10),'%0A'))"; }
           if python -m unittest discover -s tests -v > test.log 2>&1; then
             echo "TESTS OK"; tail -n 3 test.log; exit 0
           fi
-          echo "::error title=Unit tests failed::$(grep -E '^(FAIL|ERROR):' test.log | tr '\n' ' ' | head -c 1500)"
-          grep -E "^(FAIL|ERROR):" test.log | sed 's/:$//' | while read -r t; do
-            echo "::error title=${t}::$(grep -A 30 -F "${t}" test.log | head -n 31 | tr '\n%' '%0A' | tr '\r' '%0D')"
-          done
-          echo "--- last 40 lines ---"
-          tail -n 40 test.log | tr '\n%' '%0A'
+          echo "exit!=0; log bytes: $(wc -c < test.log)"
+          echo "::error title=CI-LOG-TAIL::$(tail -c 4000 test.log | esc)"
+          grep -E "^(FAIL|ERROR):" test.log | head -20 > fails.txt || true
+          while IFS= read -r t; do
+            echo "::error title=CI-FAIL::${t}$(printf '\n' | esc)$(grep -A 30 -F "$t" test.log | head -n 31 | esc)"
+          done < fails.txt
           exit 1
